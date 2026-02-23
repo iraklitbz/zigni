@@ -40,6 +40,21 @@ struct EditView: View {
     // ── Escáner de cámara ─────────────────────────────────────────────
     @State private var showScanner = false
 
+    // ── Debug ──────────────────────────────────────────────────────────
+    #if DEBUG
+    @State private var showDebug = false
+    @State private var gestureLog: [(time: String, msg: String)] = []
+
+    private func glog(_ msg: String) {
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"
+        let entry = (time: f.string(from: Date()), msg: msg)
+        DispatchQueue.main.async {
+            gestureLog.insert(entry, at: 0)
+            if gestureLog.count > 20 { gestureLog.removeLast() }
+        }
+    }
+    #endif
+
     // ── Geometría ─────────────────────────────────────────────────────
     @State private var screenWidth: CGFloat = 390
 
@@ -52,6 +67,7 @@ struct EditView: View {
     @State private var reorderingID: UUID? = nil
     @State private var reorderDragY: CGFloat = 0
     @State private var passageFrames: [UUID: CGRect] = [:]
+    @State private var lastReorderSwapTime: Date = .distantPast
 
     init(quote: Quote, focusOnAppear: Bool = false, isNewQuote: Bool = false, onSave: @escaping (Quote) -> Void) {
         _draft = State(initialValue: quote)
@@ -196,6 +212,12 @@ struct EditView: View {
                             }
                             passageRow(passage: passage, index: index)
                         }
+
+                        // Zona vacía debajo de los pasajes: tap para cerrar teclado
+                        Color.clear
+                            .frame(maxWidth: .infinity, minHeight: 100)
+                            .contentShape(Rectangle())
+                            .onTapGesture { dismissEditing() }
                     }
                     .padding(.top, 20)
                     .padding(.bottom, 120)
@@ -205,15 +227,6 @@ struct EditView: View {
                 .onPreferenceChange(PassageFrameKey.self) { frames in
                     passageFrames = frames
                 }
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0)
-                        .onEnded { value in
-                            let point = value.location
-                            let hitPassage = passageFrames.values.contains { $0.contains(point) }
-                            guard !hitPassage else { return }
-                            dismissEditing()
-                        }
-                )
             }
 
             // ── Barra de pegar (clipboard) ────────────────────────────
@@ -262,6 +275,94 @@ struct EditView: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            #if DEBUG
+            // ── Debug overlay ──────────────────────────────────────────
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    HStack(spacing: 8) {
+                        if showDebug {
+                            Button {
+                                gestureLog.removeAll()
+                            } label: {
+                                Text("clear")
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundStyle(.gray)
+                            }
+                        }
+                        Button {
+                            withAnimation { showDebug.toggle() }
+                        } label: {
+                            Text(showDebug ? "✕" : "⚙")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white)
+                                .padding(6)
+                                .background(Circle().fill(Color.white.opacity(showDebug ? 0.25 : 0.12)))
+                        }
+                    }
+                    .padding(.trailing, 12)
+                    .padding(.top, 8)
+                }
+
+                if showDebug {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // Estado actual
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("ESTADO")
+                                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.yellow)
+                                .padding(.bottom, 2)
+                            debugLine("focused   ", focusedPassageID?.uuidString.prefix(6) ?? "nil")
+                            debugLine("reordering", reorderingID?.uuidString.prefix(6) ?? "nil")
+                            debugLine("dragY     ", String(format: "%.0f", reorderDragY))
+                            debugLine("selected  ", "\(selectedPassageIDs.count)")
+                            debugLine("passages  ", "\(draft.passages.count)")
+                            debugLine("keyboard  ", keyboardVisible ? "visible" : "hidden")
+                        }
+                        .padding(.bottom, 8)
+
+                        Rectangle()
+                            .fill(Color.white.opacity(0.15))
+                            .frame(height: 0.5)
+                            .padding(.bottom, 6)
+
+                        // Log de gestos
+                        Text("GESTOS (recientes)")
+                            .font(.system(size: 8, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.yellow)
+                            .padding(.bottom, 4)
+
+                        if gestureLog.isEmpty {
+                            Text("— sin eventos —")
+                                .font(.system(size: 8, design: .monospaced))
+                                .foregroundStyle(.gray)
+                        } else {
+                            ForEach(Array(gestureLog.prefix(12).enumerated()), id: \.offset) { _, entry in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Text(entry.time)
+                                        .font(.system(size: 7, design: .monospaced))
+                                        .foregroundStyle(.gray)
+                                    Text(entry.msg)
+                                        .font(.system(size: 8, design: .monospaced))
+                                        .foregroundStyle(.white)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.85)))
+                    .padding(.horizontal, 10)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                Spacer()
+            }
+            .animation(.spring(duration: 0.2), value: showDebug)
+            .animation(.default, value: gestureLog.count)
+            .allowsHitTesting(true)
+            #endif
         }
         .animation(.spring(duration: 0.35), value: selectedPassageIDs.isEmpty)
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -397,9 +498,15 @@ struct EditView: View {
         )
         // ── Gestos ───────────────────────────────────────────────────
         .onTapGesture {
+            #if DEBUG
+            glog("TAP focused=\(focusedPassageID?.uuidString.prefix(6) ?? "nil") reorder=\(reorderingID?.uuidString.prefix(6) ?? "nil") sel=\(selectedPassageIDs.count) drag=\(isDragging)")
+            #endif
             guard focusedPassageID != passage.id else { return }
             guard selectedPassageIDs.isEmpty && reorderingID == nil else { return }
             guard !isDragging && !isReordering else { return }
+            #if DEBUG
+            glog("TAP → focusing [\(passage.id.uuidString.prefix(6))]")
+            #endif
             focusedPassageID = passage.id
         }
         .simultaneousGesture(
@@ -408,6 +515,11 @@ struct EditView: View {
                     guard focusedPassageID == nil else { return }
                     guard reorderingID == nil else { return }
                     if value.translation.width < 0 {
+                        #if DEBUG
+                        if dragOffset[passage.id] == nil || dragOffset[passage.id] == 0 {
+                            glog("SWIPE started x=\(Int(value.translation.width))")
+                        }
+                        #endif
                         dragOffset[passage.id] = value.translation.width
                     }
                 }
@@ -416,31 +528,44 @@ struct EditView: View {
                     guard reorderingID == nil else { return }
                     let offset = dragOffset[passage.id] ?? 0
                     if isSelected {
-                        // Ya seleccionado → deseleccionar
+                        #if DEBUG
+                        glog("SWIPE ended → deselect")
+                        #endif
                         haptic(.soft)
                         withAnimation(.spring(duration: 0.3)) {
                             selectedPassageIDs.remove(passage.id)
                             if selectedPassageIDs.isEmpty { showDeleteConfirm = false }
                         }
                     } else if offset < -threshold {
-                        // Swipe suficiente → añadir a selección
+                        #if DEBUG
+                        glog("SWIPE ended → select (offset=\(Int(offset)))")
+                        #endif
                         haptic(.soft)
                         removeEmptyPassages(except: passage.id)
                         withAnimation(.spring(duration: 0.3)) {
                             selectedPassageIDs.insert(passage.id)
                             showDeleteConfirm = false
                         }
+                    } else {
+                        #if DEBUG
+                        glog("SWIPE ended → cancelled (offset=\(Int(offset)) threshold=\(Int(threshold)))")
+                        #endif
                     }
                     withAnimation(.spring(duration: 0.3, bounce: 0)) {
                         dragOffset[passage.id] = 0
                     }
                 }
         )
+        // Long press → activa modo reorder
         .simultaneousGesture(
             reorderingID == nil && selectedPassageIDs.isEmpty && focusedPassageID == nil
             ? LongPressGesture(minimumDuration: 0.4)
                 .onEnded { _ in
+                    #if DEBUG
+                    glog("LONGPRESS ended → reorder ON [\(passage.id.uuidString.prefix(6))]")
+                    #endif
                     removeEmptyPassages(except: passage.id)
+                    haptic(.medium)
                     withAnimation(.spring(duration: 0.3)) {
                         reorderingID = passage.id
                         reorderDragY = 0
@@ -448,16 +573,23 @@ struct EditView: View {
                 }
             : nil
         )
+        // Drag → mueve el elemento (solo cuando está en modo reorder)
         .simultaneousGesture(
             reorderingID == passage.id
             ? DragGesture(minimumDistance: 0)
                 .onChanged { value in
                     guard reorderingID == passage.id else { return }
                     reorderDragY = value.translation.height
+                    #if DEBUG
+                    glog("REORDER drag y=\(Int(reorderDragY))")
+                    #endif
                     checkReorderCrossing(for: passage)
                 }
                 .onEnded { _ in
                     guard reorderingID == passage.id else { return }
+                    #if DEBUG
+                    glog("REORDER ended")
+                    #endif
                     haptic(.medium)
                     withAnimation(.spring(duration: 0.3)) {
                         reorderingID = nil
@@ -627,14 +759,21 @@ struct EditView: View {
     }
 
     private func checkReorderCrossing(for passage: Passage) {
+        // Throttle: mínimo 300ms entre swaps para evitar el efecto "caos"
+        let now = Date()
+        guard now.timeIntervalSince(lastReorderSwapTime) > 0.3 else { return }
+
         guard let currentFrame = passageFrames[passage.id] else { return }
         let centerY = currentFrame.midY + reorderDragY
 
         for other in draft.passages where other.id != passage.id {
             guard let otherFrame = passageFrames[other.id] else { continue }
-            if centerY > otherFrame.minY && centerY < otherFrame.maxY {
+            // Umbral: el centro debe estar en el 50% central del elemento destino
+            let quarter = otherFrame.height * 0.25
+            if centerY > otherFrame.minY + quarter && centerY < otherFrame.maxY - quarter {
                 if let fromIdx = draft.passages.firstIndex(where: { $0.id == passage.id }),
                    let toIdx   = draft.passages.firstIndex(where: { $0.id == other.id }) {
+                    lastReorderSwapTime = now
                     selectionHaptic()
                     withAnimation(.spring(duration: 0.25)) {
                         draft.passages.swapAt(fromIdx, toIdx)
@@ -650,6 +789,20 @@ struct EditView: View {
             $0.id != keepID && $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
+
+    #if DEBUG
+    @ViewBuilder
+    private func debugLine(_ label: String, _ value: some StringProtocol) -> some View {
+        HStack(spacing: 6) {
+            Text(label + ":")
+                .font(.system(size: 9, weight: .regular, design: .monospaced))
+                .foregroundStyle(.gray)
+            Text(value)
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+        }
+    }
+    #endif
 
     private func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
         UIImpactFeedbackGenerator(style: style).impactOccurred()
