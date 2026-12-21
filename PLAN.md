@@ -59,7 +59,7 @@ zigni/
 - [x] Swipe izquierda → flip de tarjeta (animación interactiva + spring flubber)
 - [x] Swipe derecha → flip de vuelta al frente
 - [ ] Borrado de tarjeta: pendiente de definir cómo
-- [x] Dorso: portada + sinopsis via Google Books API (gratuita, sin API key)
+- [x] Dorso: portada + sinopsis via Open Library (gratuita, sin API key)
 - [ ] Borrado de tarjeta: pendiente de definir cómo
 - [ ] Animación de transición más elaborada al abrir EditView (expand from card)
 - [ ] Búsqueda por título o texto
@@ -94,21 +94,14 @@ zigni/
 ---
 
 ## Por dónde vamos ahora
-> Actualiza esta sección cuando retomes el trabajo.
 
-**Última sesión**: Swipe izquierda cambiado de borrar a flip de tarjeta. El flip es interactivo (la tarjeta gira mientras arrastras). Dorso vacío de momento. Swipe derecha vuelve al frente.
+- `ContentView` presenta un único editor para crear y modificar tarjetas. Al cerrar la hoja, tanto con «Listo» como con un gesto, guarda el borrador.
+- `QuotesStore.commit` agrupa los pasajes nuevos por título, conserva el orden de los anteriores y mantiene separadas las tarjetas sin título. Si falla la lectura, bloquea la escritura para proteger el archivo.
+- `SwipeableCard` gira al superar el 35 % del ancho o deslizar hacia la izquierda a más de 500 puntos por segundo. El dorso muestra la ficha de Open Library. Se cierra con la cruz, deslizando a la derecha o al superar el final del texto.
+- `BookService` busca por título, da preferencia al español y consulta la obra para obtener la sinopsis y una portada alternativa.
 
-**Archivos clave**:
-- `SwipeableCard.swift` → flip interactivo + spring flubber. `CardBack` privado (vacío por ahora)
-- `EditableCardView.swift` → tarjeta editable inline + `DraftQuote`
-- `ContentView.swift` → sin lógica de borrado por ahora
-- `QuotesStore.swift` → `defaultQuotes` (10 citas de ejemplo)
+### Verificación
 
-**Parámetros ajustables del flip** (en `SwipeableCard.swift`):
-- Umbral de completar flip: `progress > 0.35` (línea ~68)
-- Velocidad de fling: `velocity < -500` (línea ~69)
-- Spring al completar: `.spring(duration: 0.55, bounce: 0.38)` (línea ~72)
-- Spring al cancelar: `.spring(duration: 0.44, bounce: 0.48)` (línea ~76)
-- Perspectiva 3D: `perspective: 0.45` (más bajo = más dramático)
+Las pruebas de `Tests/CoreChecks.swift` usan un archivo temporal y respuestas simuladas de Open Library. El comando para ejecutarlas figura al inicio del archivo.
 
-**Próximo paso**: Decidir qué va en el dorso de la tarjeta.
+Pendiente de validar en iPhone: búsqueda con red real, títulos homónimos, arrastre de párrafos de distintas alturas, cierre del editor y escáner con permisos denegados.
