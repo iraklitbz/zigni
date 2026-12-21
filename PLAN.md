@@ -2,13 +2,15 @@
 
 ## Para retomar mañana
 
-Rama de trabajo `feature/pages`, creada desde `main` en `6227b63`. Ese merge incorporó `feature/bugs`, incluido el commit `c0a9087`. El hojeo ya está en esa base. Abrir `zigni.xcodeproj` desde la carpeta que contiene este documento y elegir el esquema `zigni`.
+Rama de trabajo `feature/pages`, creada desde `main` en `6227b63`. Ese merge incorporó `feature/bugs`, incluido el commit `c0a9087`. El hojeo inicial está en esa base. Esta rama sustituye el pliegue por desplazamiento horizontal. Abrir `zigni.xcodeproj` desde la carpeta que contiene este documento y elegir el esquema `zigni`.
 
-**Primera tarea recomendada: comprobar el final del giro de página en el iPhone.** Se veía la cita nueva, reaparecía un instante la anterior y volvía la nueva. Ya se cambió la implementación. Queda confirmar visualmente el resultado antes de ajustar tiempos o sombras.
+**Diseño aprobado al cerrar la sesión.** Hemos elegido el desplazamiento horizontal nativo con puntos dorados. El pliegue y el borde dentado se retiraron. El título se mantiene fijo y la cita sigue siendo protagonista. No hay una nueva función acordada para mañana.
+
+**Primera comprobación sugerida.** Probar un libro con siete citas para comprobar cómo se desplaza el indicador al superar los cinco puntos. Después verificar que cambiar de cita, cambiar de libro y abrir Open Library sean gestos independientes.
 
 1. Preparar un libro con tres citas de longitudes distintas. Destacar la segunda. Cerrar el editor y comprobar que la segunda aparece primero, seguida de la primera y la tercera al hojear.
-2. Avanzar despacio, rápido y con un gesto corto que se cancele. Volver desde arriba a la izquierda. Vigilar el texto justo al soltar. Si parpadea, grabar pantalla y revisar fotograma a fotograma.
-3. En la última página desaparece el pliegue. Con una sola cita nunca aparece. Desde el centro deben seguir funcionando el desplazamiento vertical, el giro hacia Open Library y el toque para editar.
+2. Deslizar la frase a izquierda y derecha. Probar también un gesto corto que se cancele.
+3. Deslizar el título a la izquierda para consultar Open Library. Probar el cambio vertical de libro y el toque para editar.
 4. Cambiar de libro, editar el orden y volver a abrir la app. La posición de lectura es temporal. La cita destacada sí se guarda. Tener en cuenta el reencuentro ocasional descrito abajo.
 5. Repetir con «Reducir movimiento». Comprobar que se entiende el cambio de página y que un gesto cancelado no produce vibración de confirmación.
 
@@ -18,7 +20,7 @@ Una tarjeta por libro. La cita elegida ocupa el primer plano. El editor permite 
 
 - Fondo cálido `#120F0D`, tarjeta `#1C1815`, texto crema `#EAE3D8`, dorado apagado y acentos cobre. Esquinas de 28 pt.
 - En la tarjeta, EB Garamond Regular a 28 pt para la cita y DM Sans Medium a 12 pt para el título en mayúsculas, con espaciado de 2,4 pt. La cita admite hasta diez líneas y puede reducirse al 85 %. El texto íntegro está en el editor.
-- La tarjeta ocupa el 84 % de la altura. Asoman las adyacentes, con degradados y cambios progresivos de escala y opacidad. El pliegue sustituye al contador de frases.
+- La tarjeta ocupa el 84 % de la altura. Asoman las adyacentes, con degradados y cambios progresivos de escala y opacidad. La cabecera conserva una línea fina.
 
 ## Comportamiento actual
 
@@ -31,9 +33,9 @@ Una tarjeta por libro. La cita elegida ocupa el primer plano. El editor permite 
 | Tocar o arrastrar por el índice derecho | Salta al primer libro de la inicial disponible más próxima. Incluye Ñ y #. Agrupa tildes y atenúa letras vacías. Aparece si hay varias iniciales. |
 | Tocar una tarjeta | Abre la lista de citas del libro. |
 | Mantener pulsada la tarjeta | Muestra la papelera. Borrar elimina el libro completo. «Deshacer» recupera la última tarjeta eliminada durante ocho segundos. |
-| Arrastrar la esquina inferior derecha hacia arriba e izquierda | Avanza una cita. La primera es la destacada o, por defecto, la última del listado. Siguen las demás en orden, sin repetir la primera. |
-| Arrastrar desde arriba a la izquierda hacia abajo y derecha | Recupera la página anterior. |
-| Deslizar a la izquierda desde el cuerpo de la tarjeta | Gira al dorso. La consulta comienza al confirmar el gesto. La ficha se cierra con la cruz, deslizando a la derecha o sobrepasando el final del texto. |
+| Deslizar la frase hacia la izquierda | Avanza una cita. La primera es la destacada o, por defecto, la última del listado. Siguen las demás en orden, sin repetir la primera. |
+| Deslizar la frase hacia la derecha | Vuelve a la cita anterior. |
+| Deslizar a la izquierda sobre el título | Gira al dorso. La consulta comienza al confirmar el gesto. La ficha se cierra con la cruz, deslizando a la derecha o sobrepasando el final del texto. |
 
 ### Editor
 
@@ -52,8 +54,8 @@ Rutas relativas a `zigni/`. El proyecto de Xcode sincroniza esta carpeta. El mí
 | Archivo | Responsabilidad |
 | --- | --- |
 | `zigniApp.swift`, `ContentView.swift` | Arranque, carrusel, presentación del editor, selección de tarjeta, reencuentro, eliminación y recuperación. |
-| `CardView.swift`, `PageFold.swift` | Composición, orden de lectura, gestos de esquina y geometría del pliegue. |
-| `SwipeableCard.swift` | Giro 3D del libro, exclusión de esquinas, espera, errores y ficha expandida. |
+| `CardView.swift` | Composición, orden de lectura y paginación horizontal. |
+| `SwipeableCard.swift` | Giro 3D del libro, detección de cabecera, espera, errores y ficha expandida. |
 | `CardTypeface.swift` | Busca la fuente registrada, incluida o guardada en Application Support. Si falta, la descarga de Google Fonts en GitHub. Hay fuentes del sistema de reserva. |
 | `BookIndex.swift`, `BookIndexView.swift` | Orden alfabético español, iniciales, navegación táctil y accesibilidad. |
 | `EditView.swift` | Editor único, foco, teclado, captura, selección y acciones. Se retiró el editor alternativo EditableCardView. |
@@ -62,11 +64,9 @@ Rutas relativas a `zigni/`. El proyecto de Xcode sincroniza esta carpeta. El mí
 | `Quote.swift`, `QuotesStore.swift` | Modelo, migración, persistencia, agrupación por título e índice. |
 | `BookService.swift` | Búsqueda en Open Library, consulta de obra, caché en memoria y control de peticiones simultáneas. |
 
-### Detalles delicados del hojeo
+### Desplazamiento entre citas
 
-En `CardView`, revisar `pages`, `corner`, `fraction` y `finish`. Cada esquina activa mide 68 × 68 pt. Se confirma al superar el 32 % del recorrido calculado o el 48 % proyectado. La animación de cierre dura 0,32 s, o 0,16 s con movimiento reducido. La vibración suave se produce al confirmar.
-
-El arreglo del parpadeo conserva la identidad de la página revelada mediante un ForEach por índice. Al terminar la animación se actualizan página, dirección y progreso en una transacción sin animaciones. La transición de texto responde a cambios de portada. Si se retocan las esquinas, revisar también las zonas que excluye `SwipeableCard` del giro al dorso.
+CardView usa ScrollView horizontal con paginación nativa. El título queda fijo. SwipeableCard mide la altura de la cabecera para separar el gesto de Open Library del desplazamiento de citas. Con una sola cita se puede girar desde cualquier zona. Con varias citas aparecen hasta cinco puntos dorados bajo la frase. En `CardView.swift`, `PassageIndicator` usa puntos de 4 pt y una píldora de 16 pt que se estira al deslizar. Cuando hay una única cita se oculta el indicador. Los extremos pequeños indican más citas y el conjunto se atenúa a los tres segundos.
 
 ### Datos e integraciones
 
@@ -90,7 +90,7 @@ La compilación completa desde el entorno de Codex quedó bloqueada por el servi
 
 ### Pendiente de validar en dispositivo
 
-- [ ] Hojeo, cancelación, vibración y ausencia del parpadeo final.
+- [ ] Deslizamiento horizontal con una, dos y siete citas. Comprobar los extremos, la vibración, la atenuación y «Reducir movimiento».
 - [ ] Edición con una, dos y más de cinco citas. Teclado, párrafos largos, separadores y arrastre entre alturas diferentes.
 - [ ] Escaneo con selección parcial, cancelación y Texto en vivo desactivado.
 - [ ] Compartir imagen y texto, incluida una cita demasiado larga para la imagen.
@@ -99,4 +99,4 @@ La compilación completa desde el entorno de Codex quedó bloqueada por el servi
 
 ## Ideas sin priorizar
 
-Autocompletar títulos, buscar dentro de las citas, limpiar saltos de línea del escáner, añadir número de página, vista compacta mediante pellizco, widget, sincronización con iCloud y exportación de la biblioteca. Ninguna de estas ideas forma parte de la tarea actual de hojeo.
+Autocompletar títulos, buscar dentro de las citas, limpiar saltos de línea del escáner, añadir número de página, vista compacta mediante pellizco, widget, sincronización con iCloud y exportación de la biblioteca. Estas ideas quedan abiertas para futuras sesiones.

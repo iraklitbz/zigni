@@ -10,9 +10,16 @@
 import SwiftUI
 import UIKit
 
+struct CardHeaderHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct SwipeableCard<Content: View>: View {
     let cardWidth: CGFloat
-    let cardHeight: CGFloat
+    @State private var headerHeight: CGFloat = 0
     let canPage: Bool
     let bookTitle: String
     @Binding var isFlipped: Bool              // ContentView gestiona este estado
@@ -53,14 +60,13 @@ struct SwipeableCard<Content: View>: View {
                 .modifier(CardFace(angle: totalDegrees, reduceMotion: reduceMotion))
                 .allowsHitTesting(!isFlipped)
         }
+        .onPreferenceChange(CardHeaderHeight.self) { headerHeight = $0 }
         .accessibilityAction(named: "Ver libro") { flip() }
         .simultaneousGesture(
             DragGesture(minimumDistance: 30)
                 .onChanged { v in
                     if gestureDirection == nil {
-                        let start = v.startLocation
-                        if canPage && ((start.x >= cardWidth - 86 && start.y >= cardHeight - 68)
-                            || (start.x <= 86 && start.y <= 68)) {
+                        if canPage && v.startLocation.y > headerHeight {
                             gestureDirection = false
                             return
                         }
