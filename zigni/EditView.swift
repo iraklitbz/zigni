@@ -250,7 +250,7 @@ struct EditView: View {
                     let shrank = geo.containerSize.height < viewportHeight
                     viewportHeight = geo.containerSize.height
                     maxScroll = max(0, geo.contentSize.height - geo.containerSize.height)
-                     scrollY = geo.contentOffset.y
+                    scrollY = geo.contentOffset.y
                     updateDestination()
                     if shrank, let id = focusedPassageID { revealPassage(id) }
                 }

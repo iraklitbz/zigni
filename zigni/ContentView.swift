@@ -46,7 +46,6 @@ struct ContentView: View {
                         ForEach(store.index.cards) { quote in
                             SwipeableCard(
                                 cardWidth: geo.size.width - inset,
-                                cardHeight: cardH,
                                 canPage: quote.passageCount > 1,
                                 bookTitle: quote.bookTitle,
                                 isFlipped: flipBinding(for: quote.id),

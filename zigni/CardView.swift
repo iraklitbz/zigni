@@ -32,11 +32,10 @@ struct CardView: View {
         )
     }
 
-    @State private var page = 0
-    @State private var direction = 0
-    @State private var progress: CGFloat = 0
-    @State private var settling = false
-    @GestureState private var touchingCorner = false
+    @State private var visibleID: UUID?
+    @State private var pageProgress: CGFloat = 0
+    @State private var centered = false
+    @State private var scrolling = false
 
     private var pages: [Passage] {
         guard let first = memory ?? quote.coverPassage else { return [] }
@@ -45,166 +44,154 @@ struct CardView: View {
 
     var body: some View {
         let items = pages
-        let current = min(page, max(0, items.count - 1))
-        let top = direction < 0 ? max(0, current - 1) : current
-        let turn = direction < 0 ? 1 - progress : progress
-        GeometryReader { geo in
-            ZStack {
-                cardBG
-                if items.isEmpty {
-                    sheet(nil)
+        VStack(alignment: .leading, spacing: 0) {
+            // ── Título del libro ──────────────────────────────
+            Text(quote.bookTitle.isEmpty ? "título del libro" : quote.bookTitle)
+                .font(titleReady
+                    ? .custom(CardTypeface.title.name, size: 12, relativeTo: .caption).weight(.medium)
+                    : .system(size: 12, weight: .medium))
+                .tracking(2.4)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .textCase(.uppercase)
+                .foregroundStyle(quote.bookTitle.isEmpty ? emptyColor : titleColor)
+                .padding(.top, 38)
+                .padding(.horizontal, 34)
+                .padding(.bottom, 14)
+                .background {
+                    GeometryReader { geo in
+                        Color.clear.preference(key: CardHeaderHeight.self, value: geo.size.height)
+                    }
                 }
-                // La hoja revelada conserva su vista al terminar el giro.
-                let end = min(items.count, top + (direction == 0 ? 1 : 2))
-                ForEach((top..<end).reversed(), id: \.self) { index in
-                    let folding = index == top && index + 1 < items.count
-                    sheet(items[index])
-                        .mask {
-                            if !folding {
-                                Color.white
-                            } else if reduceMotion && direction != 0 {
-                                Color.white.opacity(1 - turn)
-                            } else {
-                                PageFold(progress: turn)
-                            }
+
+            Rectangle()
+                .fill(titleColor.opacity(0.18))
+                .frame(height: 0.5)
+                .padding(.horizontal, 34)
+
+            if items.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 0) {
+                        ForEach(items) { passage in
+                            sheet(passage)
+                                .containerRelativeFrame(.horizontal)
+                                .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                                .contentShape(Rectangle())
                         }
-                        .accessibilityHidden(index != current)
-                        .transition(.identity)
+                    }
+                    .scrollTargetLayout()
                 }
-                if top + 1 < items.count && (!reduceMotion || direction == 0) {
-                    PageFold(progress: turn, back: true)
-                        .fill(LinearGradient(colors: [titleColor.opacity(0.35), titleColor, cardBG],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .shadow(color: .black.opacity(0.55), radius: 5, x: -2, y: -2)
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: $visibleID, anchor: .center)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.contentOffset.x / max(1, geometry.containerSize.width)
+                } action: { _, progress in
+                    pageProgress = progress
+                }
+                .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
+                .overlay(alignment: .bottomLeading) {
+                    PassageIndicator(count: items.count, progress: pageProgress,
+                                     centered: centered, scrolling: scrolling)
+                        .foregroundStyle(titleColor)
+                        .padding(.leading, 34)
+                        .padding(.bottom, 26)
                         .allowsHitTesting(false)
                 }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(alignment: .bottomTrailing) {
-                if current + 1 < items.count { corner(1, size: geo.size) }
-            }
-            .overlay(alignment: .topLeading) {
-                if current > 0 { corner(-1, size: geo.size) }
+                .onChange(of: items.map(\.id)) { _, ids in
+                    visibleID = ids.first
+                }
+                .onChange(of: visibleID) { old, new in
+                    guard let old, let new, items.contains(where: { $0.id == old }),
+                          items.contains(where: { $0.id == new }) else { return }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            } else {
+                sheet(items.first)
+                    .frame(maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
-        .onChange(of: touchingCorner) { _, touching in
-            if !touching, direction != 0, !settling { finish(direction, commit: false) }
+        .background(cardBG)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(titleColor.opacity(0.14))
+                .allowsHitTesting(false)
         }
-        .onChange(of: items.map(\.id)) { _, _ in
-            page = 0
-            direction = 0
-            progress = 0
-            settling = false
-        }
+        .contentShape(Rectangle())
+        .onScrollVisibilityChange(threshold: 0.65) { centered = $0 }
         .padding(.horizontal, 18)
     }
 
-    private func corner(_ step: Int, size: CGSize) -> some View {
-        Color.clear
-            .frame(width: 68, height: 68)
-            .contentShape(Rectangle())
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 3)
-                    .updating($touchingCorner) { _, state, _ in state = true }
-                    .onChanged { value in
-                        guard !settling, direction == 0 || direction == step else { return }
-                        direction = step
-                        progress = fraction(value.translation, step: step, size: size)
-                    }
-                    .onEnded { value in
-                        guard direction == step, !settling else { return }
-                        let projected = fraction(value.predictedEndTranslation, step: step, size: size)
-                        finish(step, commit: progress > 0.32 || projected > 0.48)
-                    }
-            )
-            .accessibilityElement()
-            .accessibilityLabel(step > 0 ? "Cita siguiente" : "Cita anterior")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { finish(step, commit: true) }
-    }
-
-    private func fraction(_ delta: CGSize, step: Int, size: CGSize) -> CGFloat {
-        let distance = -CGFloat(step) * (delta.width + delta.height)
-        return min(1, max(0, distance / max(1, size.width * 1.5)))
-    }
-
-    private func finish(_ step: Int, commit: Bool) {
-        guard !settling else { return }
-        settling = true
-        direction = step
-        if commit { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.45) }
-        withAnimation(.easeOut(duration: reduceMotion ? 0.16 : 0.32), completionCriteria: .removed) {
-            progress = commit ? 1 : 0
-        } completion: {
-            guard settling, direction == step else { return }
-            var reset = Transaction(animation: nil)
-            reset.disablesAnimations = true
-            withTransaction(reset) {
-                if commit { page += step }
-                direction = 0
-                progress = 0
-                settling = false
-            }
-        }
-    }
-
     private func sheet(_ passage: Passage?) -> some View {
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(cardBG.gradient)
-                .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(titleColor.opacity(0.14)))
-
-            VStack(alignment: .leading, spacing: 0) {
-
-                // ── Título del libro ──────────────────────────────
-                Text(quote.bookTitle.isEmpty ? "título del libro" : quote.bookTitle)
-                    .font(titleReady
-                        ? .custom(CardTypeface.title.name, size: 12, relativeTo: .caption).weight(.medium)
-                        : .system(size: 12, weight: .medium))
-                    .tracking(2.4)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textCase(.uppercase)
-                    .foregroundStyle(quote.bookTitle.isEmpty ? emptyColor : titleColor)
-                    .padding(.top, 38)
-                    .padding(.horizontal, 34)
-
-                // Línea separadora sutil
-                Rectangle()
-                    .fill(titleColor.opacity(0.18))
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 34)
-                    .padding(.top, 14)
-
-                let text = passage?.text ?? ""
-                ZStack(alignment: .bottomLeading) {
-                    Text(text.isEmpty ? "toca para escribir tu cita…" : text)
-                        .font(fontReady
-                            ? .custom(CardTypeface.passage.name, size: 28, relativeTo: .title2)
-                            : .system(.title3, design: .serif))
-                        .foregroundStyle(text.isEmpty ? emptyColor : quoteColor)
-                        .lineSpacing(7)
-                        .lineLimit(10)
-                        .minimumScaleFactor(0.85)
-                        .truncationMode(.tail)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .id(passage?.id)
-                        .transition(passageTransition)
-                }
-                .animation(.easeInOut(duration: 0.2), value: quote.coverPassage?.id)
-                .opacity(memory == nil || revealed ? 1 : 0)
-                .onAppear {
-                    if memory != nil {
-                        withAnimation(.easeOut(duration: reduceMotion ? 0.18 : 0.55)) { revealed = true }
-                    }
-                }
-                .padding(.horizontal, 34)
-                .padding(.bottom, quote.passageCount > 1 ? 54 : 46)
-            }
-
+        let text = passage?.text ?? ""
+        return ZStack(alignment: .bottomLeading) {
+            Text(text.isEmpty ? "toca para escribir tu cita…" : text)
+                .font(fontReady
+                    ? .custom(CardTypeface.passage.name, size: 28, relativeTo: .title2)
+                    : .system(.title3, design: .serif))
+                .foregroundStyle(text.isEmpty ? emptyColor : quoteColor)
+                .lineSpacing(7)
+                .lineLimit(10)
+                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .bottomLeading)
+                .id(passage?.id)
+                .transition(passageTransition)
         }
+        .animation(.easeInOut(duration: 0.2), value: quote.coverPassage?.id)
+        .opacity(memory == nil || revealed ? 1 : 0)
+        .onAppear {
+            if memory != nil {
+                withAnimation(.easeOut(duration: reduceMotion ? 0.18 : 0.55)) { revealed = true }
+            }
+        }
+        .padding(.horizontal, 34)
+        .padding(.top, 14)
+        .padding(.bottom, quote.passageCount > 1 ? 48 : 22)
+    }
+}
+
+private struct PassageIndicator: View {
+    let count: Int
+    let progress: CGFloat
+    let centered: Bool
+    let scrolling: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bright = false
+
+    var body: some View {
+        let slots = min(count, 5)
+        let page = min(CGFloat(count - 1), max(0, progress))
+        let position = reduceMotion ? page.rounded() : page
+        let start = min(CGFloat(count - slots), max(0, position - 2))
+        let active = position - start
+        let stretch = reduceMotion ? 0 : 6 * abs(sin(position * .pi))
+
+        ZStack(alignment: .leading) {
+            ForEach(0..<slots, id: \.self) { slot in
+                let distance = CGFloat(slot) - active
+                let edge = (slot == 0 && start > 0) || (slot == slots - 1 && start + CGFloat(slots) < CGFloat(count))
+                Circle()
+                    .frame(width: 4, height: 4)
+                    .scaleEffect(edge ? 0.72 : 1)
+                    .opacity(0.52 * min(1, abs(distance)))
+                    .offset(x: CGFloat(slot) * 12 + (distance > 0 ? 12 : 0))
+            }
+            Capsule()
+                .frame(width: 16 + stretch, height: 4)
+                .offset(x: active * 12 - stretch / 2)
+        }
+        .frame(width: CGFloat(slots) * 12 + 4, height: 4, alignment: .leading)
+        .opacity(bright ? 1 : 0.46)
+        .task(id: [centered, scrolling]) {
+            withAnimation(.easeOut(duration: 0.18)) { bright = centered || scrolling }
+            guard centered, !scrolling else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            withAnimation(.easeInOut(duration: 0.6)) { bright = false }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Cita \(Int(page.rounded()) + 1) de \(count)")
     }
 }
 
