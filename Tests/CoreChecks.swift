@@ -1,0 +1,132 @@
+import CoreGraphics
+import Foundation
+
+// swiftc zigni/{Quote,QuotesStore,BookService,PassageReorder,BookIndex}.swift Tests/CoreChecks.swift -o /tmp/zigniChecks && /tmp/zigniChecks
+private final class LibraryStub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        let json: String
+        switch url.path {
+        case "/search.json":
+            precondition(url.absoluteString.contains("c%2B%2B"))
+            json = #"{"docs":[{"key":"OL1W","title":"Other"},{"key":"/works/OL2W","title":"C++","author_name":["A"]}]}"#
+        case "/works/OL2W.json":
+            json = #"{"description":{"value":"Texto"},"covers":[-1,42]}"#
+        default:
+            fatalError("Unexpected URL \(url)")
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@main
+struct CoreChecks {
+    @MainActor static func main() async throws {
+        checkReorder()
+        checkBookIndex()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("[]".utf8).write(to: file)
+        var store = QuotesStore(saveURL: file)
+        precondition(store.quotes.isEmpty && !store.loadFailed)
+        let first = Quote(bookTitle: " Libro ", text: "Uno")
+        try store.commit(first)
+        try store.commit(Quote(bookTitle: "libro", passages: [Passage(text: "Dos"), Passage(text: "Tres")]))
+        precondition(store.quotes.count == 1 && store.quotes[0].id == first.id)
+        precondition(store.quotes[0].passages.map(\.text) == ["Uno", "Dos", "Tres"])
+        let original = store.quotes[0]
+        precondition(store.rediscover() == nil)
+        let memory = store.rediscover(now: Date().addingTimeInterval(8 * 86400))
+        precondition(memory?.id == first.id && original.passages.contains { $0.id == memory?.passage.id })
+        precondition(store.quotes[0] == original)
+        let deleted = try store.deleteCard(first.id)
+        precondition(deleted == original && QuotesStore(saveURL: file).index.cards.isEmpty)
+        try store.restoreCard(original)
+        precondition(QuotesStore(saveURL: file).index.cards == [original])
+        try store.commit(Quote(id: first.id, passages: []))
+        precondition(QuotesStore(saveURL: file).quotes.isEmpty)
+        precondition(store.index.sections.isEmpty)
+        try store.commit(Quote(text: "Sin título"))
+        try store.commit(Quote(text: "Otra"))
+        var renamed = store.quotes[1]
+        renamed.bookTitle = "Órbita"
+        try store.commit(renamed)
+        precondition(store.index.firstCard(in: 15) == renamed.id)
+        precondition(QuotesStore(saveURL: file).quotes.count == 2)
+
+        let corrupt = Data("invalid".utf8)
+        try corrupt.write(to: file)
+        var broken = QuotesStore(saveURL: file)
+        precondition(broken.loadFailed)
+        do {
+            try broken.commit(first)
+            fatalError("Expected read protection")
+        } catch CocoaError.fileReadCorruptFile {}
+        let preserved = try Data(contentsOf: file)
+        precondition(preserved == corrupt)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LibraryStub.self]
+        let service = BookService(session: URLSession(configuration: config))
+        let book = try await service.fetch(title: " C++ ")
+        precondition(book?.authors == "A" && book?.description == "Texto")
+        precondition(book?.coverURL?.path == "/b/id/42-M.jpg")
+        print("Core checks passed")
+    }
+
+    private static func checkBookIndex() {
+        let titles = ["1984", "Ñandú", "  «Árbol»", "Noche", "Zorro", "Ave", "Órbita", ""]
+        let quotes = titles.map { Quote(bookTitle: $0, text: "Cita") }
+        let index = BookIndex(quotes)
+        precondition(index.cards.prefix(6).map(\.bookTitle) ==
+                     ["  «Árbol»", "Ave", "Noche", "Ñandú", "Órbita", "Zorro"])
+        precondition(index.firstCard(in: 0) == quotes[2].id)
+        precondition(index.section(for: quotes[5].id) == 0)
+        precondition(index.section(for: quotes[7].id) == 27)
+        precondition(index.section(for: quotes[0].id) == 27)
+        precondition(index.nearestSection(at: -1) == 0)
+        precondition(index.nearestSection(at: 0.1) == 0)
+        precondition(index.nearestSection(at: 14.5 / 28) == 14)
+        precondition(index.nearestSection(at: 1.2) == 27)
+        precondition(BookIndex([]).nearestSection(at: 0) == nil)
+    }
+
+    private static func checkReorder() {
+        let frames = [
+            CGRect(x: 0, y: 0, width: 300, height: 80),
+            CGRect(x: 0, y: 80.5, width: 300, height: 240),
+            CGRect(x: 0, y: 321, width: 300, height: 80),
+            CGRect(x: 0, y: 401.5, width: 300, height: 110)
+        ]
+        var drag = PassageReorder(id: UUID(), source: 1, originY: 100, initialScroll: 50,
+                                  fingerY: 100, target: 1)
+        precondition(drag.destination(frames: frames, scroll: 50) == 1)
+        precondition(drag.scrollSpeed(height: 110) == 0)
+        drag.fingerY = 140
+        precondition(drag.destination(frames: frames, scroll: 50) == 1)
+        drag.fingerY = 142
+        precondition(drag.destination(frames: frames, scroll: 50) == 2)
+        drag.fingerY = 280
+        drag.target = drag.destination(frames: frames, scroll: 50)
+        precondition(drag.target == 3 && drag.scrollSpeed(height: 260) == 540)
+        precondition(drag.offset(index: 0, scroll: 50, stride: 240.5) == 0)
+        precondition(drag.offset(index: 2, scroll: 50, stride: 240.5) == -240.5)
+        precondition(drag.offset(index: 3, scroll: 50, stride: 240.5) == -240.5)
+        drag.fingerY = 110
+        precondition(drag.destination(frames: frames, scroll: 200) == 3)
+        precondition(drag.offset(index: 1, scroll: 200, stride: 240.5) == 160)
+        drag.fingerY = -10
+        drag.target = drag.destination(frames: frames, scroll: 50)
+        precondition(drag.target == 0 && drag.scrollSpeed(height: 260) == -540)
+        precondition(drag.offset(index: 0, scroll: 50, stride: 240.5) == 240.5)
+        drag.fingerY = 100
+        precondition(drag.destination(frames: frames, scroll: 50) == 1)
+    }
+}

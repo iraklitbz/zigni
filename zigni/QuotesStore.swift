@@ -4,96 +4,91 @@
 //
 
 import Foundation
-import Observation
 
-@Observable
-class QuotesStore {
-    var quotes: [Quote] = []
+struct QuotesStore {
+    private(set) var quotes: [Quote] = []
+    private(set) var index: BookIndex
+    private(set) var loadFailed = false
+    private let saveURL: URL
 
-    private let saveURL: URL = {
-        FileManager.default
-            .urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("zigni_quotes.json")
-    }()
-
-    init() {
-        load()
-        if quotes.isEmpty {
+    init(saveURL: URL = URL.documentsDirectory.appendingPathComponent("zigni_quotes.json")) {
+        self.saveURL = saveURL
+        do {
+            quotes = try JSONDecoder().decode([Quote].self, from: Data(contentsOf: saveURL))
+        } catch CocoaError.fileReadNoSuchFile {
             quotes = Self.defaultQuotes
-            save()
+        } catch {
+            loadFailed = true
         }
+        index = BookIndex(quotes)
     }
 
-    // MARK: - Operaciones básicas
-
+    /// Solo publica cambios después de escribirlos en disco.
     @discardableResult
-    func addQuote() -> Quote {
-        let q = Quote(passages: [])
-        quotes.insert(q, at: 0)
-        return q
-    }
+    mutating func commit(_ draft: Quote) throws -> UUID? {
+        guard !loadFailed else { throw CocoaError(.fileReadCorruptFile) }
+        var card = draft
+        card.bookTitle = card.bookTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        card.passages.removeAll { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !card.passages.contains(where: { $0.id == card.featuredPassageID }) {
+            card.featuredPassageID = nil
+        }
 
-    func update(_ quote: Quote) {
-        guard let i = quotes.firstIndex(where: { $0.id == quote.id }) else { return }
-        quotes[i] = quote
-        save()
-    }
-
-    func delete(_ quote: Quote) {
-        quotes.removeAll { $0.id == quote.id }
-        save()
-    }
-
-    // MARK: - Merge inteligente
-
-    /// Si ya existe una tarjeta con el mismo título (ignorando mayúsculas y espacios):
-    ///   → añade la nueva frase a esa tarjeta y la sube a la posición 0
-    /// Si no existe:
-    ///   → crea una tarjeta nueva en la posición 0
-    /// Devuelve la tarjeta resultante.
-    @discardableResult
-    func mergeOrCreate(title: String, text: String) -> Quote {
-        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lowerTitle = cleanTitle.lowercased()
-        let cleanText  = text.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if let idx = quotes.firstIndex(where: {
-            $0.bookTitle.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == lowerTitle
-        }) {
-            // ── Fusionar: añadir frase a tarjeta existente ────────────
-            var existing = quotes.remove(at: idx)
-            existing.passages.append(Passage(text: cleanText))
-            existing.updatedAt = Date()
-            quotes.insert(existing, at: 0)
-            save()
-            return quotes[0]
+        var next = quotes
+        let empty = card.bookTitle.isEmpty && card.passages.isEmpty
+        if let index = next.firstIndex(where: { $0.id == card.id }) {
+            if empty {
+                next.remove(at: index)
+            } else {
+                guard next[index] != card else { return card.id }
+                card.updatedAt = Date()
+                next[index] = card
+            }
         } else {
-            // ── Crear nueva tarjeta ───────────────────────────────────
-            let card = Quote(bookTitle: cleanTitle, passages: [Passage(text: cleanText)])
-            quotes.insert(card, at: 0)
-            save()
-            return quotes[0]
+            guard !empty else { return nil }
+            if !card.bookTitle.isEmpty, let index = next.firstIndex(where: {
+                $0.bookTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare(card.bookTitle) == .orderedSame
+            }) {
+                var existing = next.remove(at: index)
+                existing.passages.append(contentsOf: card.passages)
+                if let featured = card.featuredPassageID { existing.featuredPassageID = featured }
+                card = existing
+            }
+            card.updatedAt = Date()
+            next.insert(card, at: 0)
         }
+
+        try persist(next)
+        return empty ? nil : card.id
     }
 
-    /// Lista de títulos existentes (para detección de duplicados en tiempo real)
-    var existingTitles: [String] {
-        quotes.map { $0.bookTitle }
+    mutating func deleteCard(_ id: UUID) throws -> Quote? {
+        guard let i = quotes.firstIndex(where: { $0.id == id }) else { return nil }
+        var next = quotes
+        let removed = next.remove(at: i)
+        try persist(next)
+        return removed
     }
 
-    // MARK: - Persistencia
-
-    func save() {
-        guard let data = try? JSONEncoder().encode(quotes) else { return }
-        try? data.write(to: saveURL, options: .atomic)
+    mutating func restoreCard(_ card: Quote) throws {
+        guard !quotes.contains(where: { $0.id == card.id }) else { return }
+        try persist([card] + quotes)
     }
 
-    private func load() {
-        guard
-            let data    = try? Data(contentsOf: saveURL),
-            let decoded = try? JSONDecoder().decode([Quote].self, from: data)
-        else { return }
-        quotes = decoded
+    func rediscover(now: Date = Date()) -> (id: UUID, passage: Passage)? {
+        let cutoff = now.addingTimeInterval(-7 * 86400)
+        return quotes.flatMap { card in
+            card.passages.filter { $0.createdAt <= cutoff && !$0.text.isEmpty }
+                .map { (id: card.id, passage: $0) }
+        }.randomElement()
+    }
+
+    private mutating func persist(_ next: [Quote]) throws {
+        guard !loadFailed else { throw CocoaError(.fileReadCorruptFile) }
+        try JSONEncoder().encode(next).write(to: saveURL, options: .atomic)
+        quotes = next
+        index = BookIndex(next)
     }
 
     // MARK: - Citas de ejemplo (primer arranque)

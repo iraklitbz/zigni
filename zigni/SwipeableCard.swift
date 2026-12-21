@@ -2,18 +2,21 @@
 //  SwipeableCard.swift
 //  zigni
 //
-//  Deslizar izquierda  → flip interactivo al dorso (portada + sinopsis de Google Books)
+//  Deslizar izquierda  → flip interactivo al dorso (portada + sinopsis de Open Library)
 //  Al completar el flip → ContentView expande el dorso a pantalla completa
 //  Desde la vista expandida → overscroll abajo → colapsa de vuelta a cara A
 //
 
 import SwiftUI
+import UIKit
 
 struct SwipeableCard<Content: View>: View {
     let cardWidth: CGFloat
-    let canSwipe: Bool
+    let cardHeight: CGFloat
+    let canPage: Bool
     let bookTitle: String
     @Binding var isFlipped: Bool              // ContentView gestiona este estado
+    let onFlipComplete: () -> Void
     @ViewBuilder let content: () -> Content
 
     @State private var dragDegrees: Double = 0
@@ -22,33 +25,45 @@ struct SwipeableCard<Content: View>: View {
     private var totalDegrees: Double {
         (isFlipped ? -180.0 : 0.0) + dragDegrees
     }
-    private var showFront: Bool { abs(totalDegrees) < 90 }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func flip() {
+        if !isFlipped {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.55)
+        }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.43, bounce: 0.06)) {
+            isFlipped.toggle()
+            dragDegrees = 0
+        } completion: {
+            if isFlipped { onFlipComplete() }
+        }
+    }
 
     var body: some View {
         ZStack {
-            // ── Dorso: portada + sinopsis ─────────────────────────────
-            CardBack(bookTitle: bookTitle, shouldFetch: isFlipped)
-                .rotation3DEffect(
-                    .degrees(totalDegrees + 180),
-                    axis: (x: 0, y: 1, z: 0),
-                    perspective: 0.45
-                )
-                .opacity(showFront ? 0 : 1)
-
-            // ── Frente: contenido normal ──────────────────────────────
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(Color(red: 0.10, green: 0.086, blue: 0.075))
+                .overlay {
+                    BookIntro(title: bookTitle, loading: false)
+                }
+                .padding(.horizontal, 18)
+                .modifier(CardFace(angle: totalDegrees + 180, reduceMotion: reduceMotion))
+                .accessibilityHidden(true)
             content()
-                .rotation3DEffect(
-                    .degrees(totalDegrees),
-                    axis: (x: 0, y: 1, z: 0),
-                    perspective: 0.45
-                )
-                .opacity(showFront ? 1 : 0)
+                .modifier(CardFace(angle: totalDegrees, reduceMotion: reduceMotion))
+                .allowsHitTesting(!isFlipped)
         }
+        .accessibilityAction(named: "Ver libro") { flip() }
         .simultaneousGesture(
             DragGesture(minimumDistance: 30)
                 .onChanged { v in
-                    guard canSwipe else { return }
                     if gestureDirection == nil {
+                        let start = v.startLocation
+                        if canPage && ((start.x >= cardWidth - 86 && start.y >= cardHeight - 68)
+                            || (start.x <= 86 && start.y <= 68)) {
+                            gestureDirection = false
+                            return
+                        }
                         if abs(v.translation.height) > abs(v.translation.width) {
                             gestureDirection = false
                         } else if abs(v.translation.width) > abs(v.translation.height) * 2.0 {
@@ -56,23 +71,19 @@ struct SwipeableCard<Content: View>: View {
                         }
                     }
                     guard gestureDirection == true else { return }
-                    let raw = v.translation.width / cardWidth * 180.0
+                    let raw = min(180, max(-180, v.translation.width / max(cardWidth, 1) * 180.0))
                     dragDegrees = isFlipped ? max(0, raw) : min(0, raw)
                 }
                 .onEnded { v in
-                    guard canSwipe else { return }
                     let wasH = gestureDirection == true
                     gestureDirection = nil
                     guard wasH else { return }
                     let progress = abs(dragDegrees) / 180.0
                     let isFling  = isFlipped ? v.velocity.width > 500 : v.velocity.width < -500
                     if progress > 0.35 || isFling {
-                        withAnimation(.spring(duration: 0.55, bounce: 0.38)) {
-                            isFlipped.toggle()
-                            dragDegrees = 0
-                        }
+                        flip()
                     } else {
-                        withAnimation(.spring(duration: 0.44, bounce: 0.48)) {
+                        withAnimation(.spring(duration: 0.32, bounce: 0.1)) {
                             dragDegrees = 0
                         }
                     }
@@ -81,96 +92,49 @@ struct SwipeableCard<Content: View>: View {
     }
 }
 
-// MARK: - Dorso compacto (durante la animación 3D, tamaño de tarjeta)
+// Cambia la cara visible al cruzar 90° durante la interpolación.
+private struct CardFace: AnimatableModifier {
+    var angle: Double
+    let reduceMotion: Bool
 
-private struct CardBack: View {
-    let bookTitle: String
-    let shouldFetch: Bool
-
-    @State private var bookInfo: BookInfo? = nil
-    @State private var isLoading: Bool = false
-    @State private var hasLoaded: Bool = false
-
-    private let cardBG      = Color(red: 0.10,  green: 0.086, blue: 0.075)
-    private let titleColor  = Color(red: 0.58,  green: 0.472, blue: 0.333)
-    private let quoteColor  = Color(red: 0.918, green: 0.890, blue: 0.847)
-    private let emptyColor  = Color(red: 0.29,  green: 0.251, blue: 0.212)
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(cardBG)
-                .padding(.horizontal, 18)
-        }
-        .task(id: shouldFetch) {
-            // Solo precarga la caché; el contenido lo muestra ExpandedCardBack
-            guard shouldFetch, !hasLoaded, !bookTitle.isEmpty else { return }
-            isLoading = true
-            bookInfo  = await BookService.shared.fetch(title: bookTitle)
-            isLoading = false
-            hasLoaded = true
-        }
+    var animatableData: Double {
+        get { angle }
+        set { angle = newValue }
     }
 
-    @ViewBuilder
-    private func bookContent(_ info: BookInfo) -> some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                if let url = info.coverURL {
-                    HStack {
-                        Spacer()
-                        AsyncImage(url: url) { phase in
-                            switch phase {
-                            case .success(let img):
-                                img
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(maxWidth: 110, maxHeight: 160)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    .shadow(color: .black.opacity(0.45), radius: 12, x: 0, y: 6)
-                            case .failure:
-                                EmptyView()
-                            default:
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(titleColor.opacity(0.12))
-                                    .frame(width: 80, height: 120)
-                            }
-                        }
-                        Spacer()
-                    }
-                    .padding(.top, 40)
-                } else {
-                    Spacer().frame(height: 40)
-                }
+    func body(content: Content) -> some View {
+        let visibility = max(0, 1 - abs(angle) / 180)
+        return content
+            .rotation3DEffect(.degrees(reduceMotion ? 0 : angle),
+                              axis: (x: 0, y: 1, z: 0), perspective: 0.38)
+            .opacity(reduceMotion ? visibility : (abs(angle) < 90 ? 1 : 0))
+    }
+}
 
-                if !info.authors.isEmpty {
-                    Text(info.authors)
-                        .font(.system(size: 10, weight: .regular, design: .monospaced))
-                        .tracking(2.5)
-                        .textCase(.uppercase)
-                        .foregroundStyle(titleColor)
-                        .padding(.top, 22)
-                        .padding(.horizontal, 34)
-                }
+private struct BookIntro: View {
+    let title: String
+    let loading: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-                Rectangle()
-                    .fill(titleColor.opacity(0.18))
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 34)
-                    .padding(.top, 12)
-
-                if !info.description.isEmpty {
-                    Text(info.description)
-                        .font(.system(size: 14, weight: .light, design: .serif))
-                        .foregroundStyle(quoteColor.opacity(0.82))
-                        .lineSpacing(5)
-                        .padding(.top, 16)
-                        .padding(.horizontal, 34)
-                        .padding(.bottom, 44)
-                }
-            }
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "book")
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(Color(red: 0.79, green: 0.66, blue: 0.49))
+                .symbolEffect(.pulse, options: .repeating, isActive: loading && !reduceMotion)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(.title2, design: .serif))
+                .foregroundStyle(Color(red: 0.918, green: 0.890, blue: 0.847))
+                .multilineTextAlignment(.center)
+                .lineLimit(4)
+            Text("OPEN LIBRARY")
+                .font(.system(size: 10, design: .monospaced))
+                .tracking(2)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(loading ? "Buscando en Open Library" : "Open Library")
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .padding(34)
     }
 }
 
@@ -180,41 +144,53 @@ struct ExpandedCardBack: View {
     let bookTitle: String
     let onDismiss: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var bookInfo: BookInfo? = nil
-    @State private var isLoading = false
-    @State private var contentVisible = false   // false hasta que la animación de expansión termina
+    @State private var isLoading = true
+    @State private var failed = false
+    @State private var attempt = 0
     @State private var hasDismissed = false
 
     private let cardBG     = Color(red: 0.10,  green: 0.086, blue: 0.075)
-    private let titleColor = Color(red: 0.58,  green: 0.472, blue: 0.333)
+    private let titleColor = Color(red: 0.79,  green: 0.66, blue: 0.49)
     private let quoteColor = Color(red: 0.918, green: 0.890, blue: 0.847)
-    private let emptyColor = Color(red: 0.29,  green: 0.251, blue: 0.212)
 
     var body: some View {
         ZStack {
             cardBG.ignoresSafeArea()
 
-            // Contenido solo visible tras la animación de expansión
-            if contentVisible {
-                if isLoading {
-                    ProgressView()
-                        .tint(titleColor)
-                        .transition(.opacity)
-                } else if let info = bookInfo {
-                    expandedContent(info)
-                        .transition(.opacity)
-                } else {
-                    Text("sin información")
-                        .font(.system(size: 10, weight: .regular, design: .monospaced))
-                        .tracking(2)
-                        .foregroundStyle(emptyColor)
-                        .transition(.opacity)
+            if isLoading {
+                BookIntro(title: bookTitle, loading: true)
+                    .transition(.opacity)
+            } else if let info = bookInfo {
+                expandedContent(info)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
+            } else {
+                VStack(spacing: 16) {
+                    Text(bookTitle).font(.system(.title2, design: .serif))
+                    Text(failed ? "No se pudo consultar Open Library" :
+                            (bookTitle.isEmpty ? "Añade un título para buscar el libro" : "Sin resultados en Open Library"))
+                        .foregroundStyle(.secondary)
+                    if failed {
+                        Button("Reintentar") { attempt += 1 }
+                    }
                 }
+                .multilineTextAlignment(.center)
+                .padding(32)
             }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button(action: onDismiss) {
+                Image(systemName: "xmark").frame(width: 44, height: 44)
+                    .background(.thinMaterial, in: Circle())
+            }
+            .accessibilityLabel("Cerrar")
+            .padding(.top, 60)
+            .padding(.trailing, 20)
         }
         // Swipe derecha siempre disponible, sin importar el estado del contenido
         .contentShape(Rectangle())
-        .gesture(
+        .simultaneousGesture(
             DragGesture(minimumDistance: 30)
                 .onEnded { v in
                     guard !hasDismissed else { return }
@@ -225,22 +201,16 @@ struct ExpandedCardBack: View {
                     onDismiss()
                 }
         )
-        .task {
-            // Esperar a que la animación de expansión termine antes de mostrar nada
-            try? await Task.sleep(for: .milliseconds(520))
-            guard !hasDismissed else { return }
-
-            // Arrancar fetch y mostrar contenido a la vez
-            withAnimation(.easeIn(duration: 0.25)) { isLoading = true }
-            withAnimation(.easeIn(duration: 0.25)) { contentVisible = true }
-
-            guard !bookTitle.isEmpty else {
-                withAnimation { isLoading = false }
-                return
+        .task(id: attempt) {
+            isLoading = true
+            failed = false
+            do {
+                bookInfo = try await BookService.shared.fetch(title: bookTitle)
+            } catch {
+                failed = true
             }
-
-            bookInfo = await BookService.shared.fetch(title: bookTitle)
-            withAnimation(.spring(duration: 0.4)) { isLoading = false }
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: reduceMotion ? 0.16 : 0.32)) { isLoading = false }
         }
     }
 
@@ -252,14 +222,15 @@ struct ExpandedCardBack: View {
                 if let url = info.coverURL {
                     HStack {
                         Spacer()
-                        AsyncImage(url: url) { phase in
+                        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.24))) { phase in
                             switch phase {
                             case .success(let img):
                                 img
                                     .resizable()
                                     .scaledToFit()
+                                    .transition(.opacity)
                             case .failure:
-                                Color.clear
+                                Image(systemName: "book.closed").font(.largeTitle)
                             default:
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(titleColor.opacity(0.12))
@@ -274,6 +245,11 @@ struct ExpandedCardBack: View {
                 } else {
                     Spacer().frame(height: 88)
                 }
+
+                Text(bookTitle)
+                    .font(.system(.title, design: .serif))
+                    .padding(.horizontal, 34)
+                    .padding(.top, 26)
 
                 if !info.authors.isEmpty {
                     Text(info.authors)
@@ -293,14 +269,27 @@ struct ExpandedCardBack: View {
 
                 if !info.description.isEmpty {
                     Text(info.description)
-                        .font(.system(size: 15, weight: .light, design: .serif))
+                        .font(.system(.body, design: .serif))
                         .foregroundStyle(quoteColor.opacity(0.88))
                         .lineSpacing(6)
                         .padding(.top, 20)
                         .padding(.horizontal, 34)
-                        // Padding extra al final → el usuario "ve" que puede seguir bajando
-                        .padding(.bottom, 120)
                 }
+                if info.detailsUnavailable {
+                    Button("Reintentar carga de la sinopsis") { attempt += 1 }
+                        .padding(.horizontal, 34)
+                        .padding(.top, 20)
+                } else if info.description.isEmpty {
+                    Text("Open Library no tiene sinopsis para esta obra.")
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 34)
+                        .padding(.top, 20)
+                }
+                Link("Ver en Open Library ↗", destination: info.workURL)
+                    .foregroundStyle(quoteColor)
+                    .padding(.horizontal, 34)
+                    .padding(.vertical, 32)
+                    .padding(.bottom, 64)
             }
         }
         // Siempre permite bounce para que el overscroll sea detectado

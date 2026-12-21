@@ -10,14 +10,14 @@
 import Foundation
 
 // Una frase individual dentro de una tarjeta de libro
-struct Passage: Identifiable, Codable {
+struct Passage: Identifiable, Codable, Equatable {
     var id: UUID   = UUID()
     var text: String = ""
     var createdAt: Date = Date()
 }
 
 // Tarjeta de libro — puede tener N frases
-struct Quote: Identifiable, Codable {
+struct Quote: Identifiable, Codable, Equatable {
     var id: UUID         = UUID()
     var bookTitle: String = ""
     var passages: [Passage] = []
@@ -26,6 +26,13 @@ struct Quote: Identifiable, Codable {
 
     // Accesos rápidos
     var lastPassage: Passage?  { passages.last }
+    var coverPassage: Passage? {
+        if let featuredPassageID, let passage = passages.first(where: { $0.id == featuredPassageID }) {
+            return passage
+        }
+        return lastPassage
+    }
+
     var passageCount: Int      { passages.count }
 
     // ── Init cómodo para crear desde título + texto ───────────────────
