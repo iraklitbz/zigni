@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// swiftc zigni/{Quote,QuotesStore,BookService,PassageReorder,PassageReadingLayout,BookIndex}.swift Tests/CoreChecks.swift -o /tmp/zigniChecks && /tmp/zigniChecks
+// swiftc zigni/{Quote,QuotesStore,BookService,BookCache,PassageReorder,PassageReadingLayout,LibraryLayout,BookIndex}.swift Tests/CoreChecks.swift -o /tmp/zigniChecks && /tmp/zigniChecks
 private final class LibraryStub: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -12,14 +12,30 @@ private final class LibraryStub: URLProtocol {
         let json: String
         switch url.path {
         case "/search.json":
+            if url.absoluteString.contains("soledad") {
+                json = #"{"docs":[{"key":"OL5W","title":"Cien años de soledad","author_name":["García Márquez"],"edition_count":1},{"key":"OL6W","title":"One hundred years of solitude","author_name":["García Márquez"],"edition_count":90,"editions":{"docs":[{"key":"OL8M","title":"Cien años de soledad"}]}},{"key":"OL7W","title":"Cien años de soledad","author_name":["Otro"],"edition_count":200}]}"#
+                break
+            }
+            if url.absoluteString.contains("rosa") {
+                json = #"{"docs":[{"key":"/works/OL3W","title":"El nombre de la rosa","editions":{"docs":[{"key":"/books/OL4M"}]}}]}"#
+                break
+            }
             precondition(url.absoluteString.contains("c%2B%2B"))
             json = #"{"docs":[{"key":"OL1W","title":"Other"},{"key":"/works/OL2W","title":"C++","author_name":["A"]}]}"#
+        case "/works/OL6W.json":
+            json = #"{"description":{"value":"Macondo"}}"#
+        case "/works/OL3W.json":
+            json = "{}"
+        case "/books/OL4M.json":
+            json = #"{"description":"Sinopsis de la edición"}"#
         case "/works/OL2W.json":
-            json = #"{"description":{"value":"Texto"},"covers":[-1,42]}"#
+            json = #"{"description":{"value":"----\n\n*Texto*\n-----\nAnother version"},"covers":[-1,42]}"#
+        case "/b/id/42-M.jpg":
+            json = "cover"
         default:
             fatalError("Unexpected URL \(url)")
         }
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": json == "cover" ? "image/jpeg" : "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)
@@ -37,6 +53,27 @@ struct CoreChecks {
         precondition(offset(484, 120, 600, 320) == 320) // Lista desplazada.
         precondition(offset(244, 120, 600, 320) == 240) // Inicio recortado.
         checkBookIndex()
+        for height: CGFloat in [390, 667, 850, 932, 1366] {
+            let layout = LibraryLayout(height: height)
+            let center = layout.cardHeight
+            let end = 2 * center + layout.footerHeight - layout.edge
+            func landing(_ y: CGFloat, _ speed: CGFloat) -> CGFloat {
+                layout.alignedOffset(proposed: y, velocity: speed, count: 3, end: end)
+            }
+            precondition(landing(center * 0.81, 1) == center)
+            precondition(landing(center * 0.79, 1) == center * 0.79)
+            precondition(landing(center - 20, 1) == center)
+            precondition(landing(center + 20, -1) == center)
+            precondition(landing(center + 20, 1) == center + 20)
+            precondition(landing(center - 20, -1) == center - 20)
+            precondition(landing(center - 20, 0) == center - 20)
+            precondition(landing(center / 2, 1) == center / 2)
+            precondition(landing(end - 20, 1) == end)
+            precondition(landing(end - 20, -1) == end - 20)
+            precondition(layout.cardHeight + layout.footerHeight <= height)
+            precondition(layout.footerHeight >= max(44, layout.edge))
+            precondition(abs(layout.cardHeight + 2 * layout.edge - height) < 0.01)
+        }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         try Data("[]".utf8).write(to: file)
@@ -80,10 +117,36 @@ struct CoreChecks {
 
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LibraryStub.self]
-        let service = BookService(session: URLSession(configuration: config))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service = BookService(session: URLSession(configuration: config), disk: BookCache(directory: directory))
+        let cache = BookCache(directory: directory)
+        let old = Data(#"{"authors":"A","description":"","detailsUnavailable":false}"#.utf8)
+        await cache.write(old, for: "es:c++")
+        let empty = Data(#"{"authors":"A","description":"","detailsUnavailable":false,"synopsisChecked":true}"#.utf8)
+        await cache.write(empty, for: "es:cien años de soledad")
+        let translated = try await service.fetch(title: "Cien años de soledad")
+        precondition(translated?.description == "Macondo")
+        let rose = try await service.fetch(title: "El nombre de la rosa")
+        precondition(rose?.description == "Sinopsis de la edición")
         let book = try await service.fetch(title: " C++ ")
         precondition(book?.authors == "A" && book?.description == "Texto")
         precondition(book?.coverURL?.path == "/b/id/42-M.jpg")
+        let url = book!.coverURL!
+        let cover = await service.cover(url)
+        precondition(cover == Data("cover".utf8))
+        let offline = URLSession(configuration: config)
+        offline.invalidateAndCancel()
+        let reopened = BookService(session: offline, disk: BookCache(directory: directory))
+        let cachedBook = try await reopened.fetch(title: "c++")
+        let cachedCover = await reopened.cover(url)
+        precondition(cachedBook?.description == "Texto" && cachedCover == cover)
+        let small = BookCache(directory: directory.appendingPathComponent("small"), limit: 6)
+        await small.write(Data(repeating: 1, count: 4), for: "a")
+        await small.write(Data(repeating: 2, count: 4), for: "b")
+        let cachedA = await small.read("a")
+        let cachedB = await small.read("b")
+        precondition((cachedA == nil) != (cachedB == nil))
         print("Core checks passed")
     }
 

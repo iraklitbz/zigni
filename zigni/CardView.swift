@@ -6,6 +6,13 @@
 import SwiftUI
 import UIKit
 
+private struct PassageHeights: PreferenceKey {
+    static let defaultValue: [UUID: CGFloat] = [:]
+    static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, height in height })
+    }
+}
+
 struct CardView: View {
     let quote: Quote
     var fontReady = false
@@ -15,10 +22,10 @@ struct CardView: View {
     @State private var revealed = false
 
     // Paleta
-    private let cardBG      = Color(red: 0.11, green: 0.094, blue: 0.082)
-    private let titleColor  = Color(red: 0.79,  green: 0.66, blue: 0.49)
-    private let quoteColor  = Color(red: 0.918, green: 0.890, blue: 0.847)
-    private let emptyColor  = Color(red: 0.65,  green: 0.59, blue: 0.52)
+    private let cardBG      = ReadingTheme.paper
+    private let titleColor  = ReadingTheme.bronze
+    private let quoteColor  = ReadingTheme.ink
+    private let emptyColor  = ReadingTheme.muted
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -33,6 +40,7 @@ struct CardView: View {
         )
     }
 
+    @State private var heights: [UUID: CGFloat] = [:]
     @State private var visibleID: UUID?
     @State private var pageProgress: CGFloat = 0
     @State private var centered = false
@@ -59,11 +67,6 @@ struct CardView: View {
                 .padding(.top, 38)
                 .padding(.horizontal, 34)
                 .padding(.bottom, 14)
-                .background {
-                    GeometryReader { geo in
-                        Color.clear.preference(key: CardHeaderHeight.self, value: geo.size.height)
-                    }
-                }
 
             Rectangle()
                 .fill(titleColor.opacity(0.18))
@@ -71,16 +74,38 @@ struct CardView: View {
                 .padding(.horizontal, 34)
 
             if items.count > 1 {
+                let pageHeight = visibleID.flatMap { heights[$0] } ?? heights[items[0].id]
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 0) {
                         ForEach(items) { passage in
                             sheet(passage)
                                 .containerRelativeFrame(.horizontal)
+                                .background {
+                                    GeometryReader { geo in
+                                        Color.clear.preference(key: PassageHeights.self,
+                                                               value: [passage.id: geo.size.height])
+                                    }
+                                }
                                 .frame(maxHeight: .infinity, alignment: .bottomLeading)
                                 .contentShape(Rectangle())
                         }
                     }
                     .scrollTargetLayout()
+                }
+                .onPreferenceChange(PassageHeights.self) { heights = $0 }
+                // Mantener el alto completo para que una cita larga pueda entrar
+                // sin recortes. El espacio libre recibe el gesto de giro.
+                .overlay(alignment: .top) {
+                    GeometryReader { geo in
+                        let emptyHeight = max(0, geo.size.height - (pageHeight ?? geo.size.height))
+                        Color.clear
+                            .frame(height: emptyHeight)
+                            .contentShape(Rectangle())
+                            .onTapGesture(perform: onOpen)
+                            .accessibilityHidden(true)
+                            .preference(key: CardPagingTop.self,
+                                        value: geo.frame(in: .named("cardFace")).minY + emptyHeight)
+                    }
                 }
                 .scrollTargetBehavior(.paging)
                 .scrollPosition(id: $visibleID, anchor: .center)
@@ -111,6 +136,7 @@ struct CardView: View {
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
+        .coordinateSpace(name: "cardFace")
         .background(cardBG)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay {
@@ -201,7 +227,7 @@ private struct PassageIndicator: View {
 
 #Preview {
     ZStack {
-        Color(red: 0.071, green: 0.059, blue: 0.051).ignoresSafeArea()
+        ReadingTheme.background.ignoresSafeArea()
         CardView(quote: Quote(
             bookTitle: "El principito",
             text: "Lo esencial es invisible a los ojos. Solo se ve bien con el corazón.",

@@ -10,7 +10,7 @@
 import SwiftUI
 import UIKit
 
-struct CardHeaderHeight: PreferenceKey {
+struct CardPagingTop: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
@@ -19,11 +19,9 @@ struct CardHeaderHeight: PreferenceKey {
 
 struct SwipeableCard<Content: View>: View {
     let cardWidth: CGFloat
-    @State private var headerHeight: CGFloat = 0
+    @State private var pagingTop: CGFloat = 0
     let canPage: Bool
-    let bookTitle: String
     @Binding var isFlipped: Bool              // ContentView gestiona este estado
-    let onFlipComplete: () -> Void
     @ViewBuilder let content: () -> Content
 
     @State private var dragDegrees: Double = 0
@@ -41,18 +39,13 @@ struct SwipeableCard<Content: View>: View {
         withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.43, bounce: 0.06)) {
             isFlipped.toggle()
             dragDegrees = 0
-        } completion: {
-            if isFlipped { onFlipComplete() }
         }
     }
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Color(red: 0.10, green: 0.086, blue: 0.075))
-                .overlay {
-                    BookIntro(title: bookTitle, loading: false)
-                }
+                .fill(ReadingTheme.reverse)
                 .padding(.horizontal, 18)
                 .modifier(CardFace(angle: totalDegrees + 180, reduceMotion: reduceMotion))
                 .accessibilityHidden(true)
@@ -60,13 +53,13 @@ struct SwipeableCard<Content: View>: View {
                 .modifier(CardFace(angle: totalDegrees, reduceMotion: reduceMotion))
                 .allowsHitTesting(!isFlipped)
         }
-        .onPreferenceChange(CardHeaderHeight.self) { headerHeight = $0 }
+        .onPreferenceChange(CardPagingTop.self) { pagingTop = $0 }
         .accessibilityAction(named: "Ver libro") { flip() }
         .simultaneousGesture(
             DragGesture(minimumDistance: 30)
                 .onChanged { v in
                     if gestureDirection == nil {
-                        if canPage && v.startLocation.y > headerHeight {
+                        if canPage && v.startLocation.y >= pagingTop {
                             gestureDirection = false
                             return
                         }
@@ -119,28 +112,53 @@ private struct CardFace: AnimatableModifier {
 
 private struct BookIntro: View {
     let title: String
-    let loading: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "book")
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(Color(red: 0.79, green: 0.66, blue: 0.49))
-                .symbolEffect(.pulse, options: .repeating, isActive: loading && !reduceMotion)
-                .accessibilityHidden(true)
+        VStack(spacing: 18) {
+            BookshelfLoader()
             Text(title)
                 .font(.system(.title2, design: .serif))
-                .foregroundStyle(Color(red: 0.918, green: 0.890, blue: 0.847))
+                .foregroundStyle(ReadingTheme.ink)
                 .multilineTextAlignment(.center)
                 .lineLimit(4)
-            Text("OPEN LIBRARY")
-                .font(.system(size: 10, design: .monospaced))
-                .tracking(2)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(loading ? "Buscando en Open Library" : "Open Library")
         }
         .padding(34)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Buscando información de \(title)")
+    }
+}
+
+private struct BookshelfLoader: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lifted: Int?
+    private let heights: [CGFloat] = [19, 25, 22, 17]
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 3) {
+            ForEach(heights.indices, id: \.self) { index in
+                let up = lifted == index
+                RoundedRectangle(cornerRadius: 1.4, style: .continuous)
+                    .fill(ReadingTheme.bronze)
+                    .frame(width: index == 1 ? 6 : 5, height: heights[index])
+                    .opacity(up ? 1 : 0.64)
+                    .offset(y: up ? -6 : 0)
+            }
+        }
+        .frame(height: 32, alignment: .bottom)
+        .task(id: !reduceMotion) {
+            lifted = nil
+            guard !reduceMotion else { return }
+            do {
+                while !Task.isCancelled {
+                    for index in heights.indices {
+                        withAnimation(.easeInOut(duration: 0.23)) { lifted = index }
+                        try await Task.sleep(for: .milliseconds(200))
+                    }
+                    withAnimation(.easeInOut(duration: 0.23)) { lifted = nil }
+                    try await Task.sleep(for: .milliseconds(460))
+                }
+            } catch { return }
+        }
     }
 }
 
@@ -157,16 +175,16 @@ struct ExpandedCardBack: View {
     @State private var attempt = 0
     @State private var hasDismissed = false
 
-    private let cardBG     = Color(red: 0.10,  green: 0.086, blue: 0.075)
-    private let titleColor = Color(red: 0.79,  green: 0.66, blue: 0.49)
-    private let quoteColor = Color(red: 0.918, green: 0.890, blue: 0.847)
+    private let cardBG     = ReadingTheme.reverse
+    private let titleColor = ReadingTheme.bronze
+    private let quoteColor = ReadingTheme.ink
 
     var body: some View {
         ZStack {
             cardBG.ignoresSafeArea()
 
             if isLoading {
-                BookIntro(title: bookTitle, loading: true)
+                BookIntro(title: bookTitle)
                     .transition(.opacity)
             } else if let info = bookInfo {
                 expandedContent(info)
@@ -207,7 +225,7 @@ struct ExpandedCardBack: View {
             isLoading = true
             failed = false
             do {
-                bookInfo = try await BookService.shared.fetch(title: bookTitle)
+                bookInfo = try await BookService.shared.fetch(title: bookTitle, refresh: attempt > 0)
             } catch {
                 failed = true
             }
@@ -224,23 +242,11 @@ struct ExpandedCardBack: View {
                 if let url = info.coverURL {
                     HStack {
                         Spacer()
-                        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.24))) { phase in
-                            switch phase {
-                            case .success(let img):
-                                img
-                                    .resizable()
-                                    .scaledToFit()
-                                    .transition(.opacity)
-                            case .failure:
-                                Image(systemName: "book.closed").font(.largeTitle)
-                            default:
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(titleColor.opacity(0.12))
-                            }
-                        }
-                        .frame(width: 130, height: 190)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .shadow(color: .black.opacity(0.5), radius: 16, x: 0, y: 8)
+                        BookCover(url: url)
+                            .id(url)
+                            .frame(width: 130, height: 190)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .shadow(color: ReadingTheme.shadow.opacity(0.5), radius: 16, x: 0, y: 8)
                         Spacer()
                     }
                     .padding(.top, 88)
@@ -282,17 +288,13 @@ struct ExpandedCardBack: View {
                         .padding(.horizontal, 34)
                         .padding(.top, 20)
                 } else if info.description.isEmpty {
-                    Text("Open Library no tiene sinopsis para esta obra.")
-                        .foregroundStyle(.secondary)
+                    Button("Volver a buscar sinopsis") { attempt += 1 }
+                        .foregroundStyle(titleColor)
                         .padding(.horizontal, 34)
                         .padding(.top, 20)
                 }
-                Link("Ver en Open Library ↗", destination: info.workURL)
-                    .foregroundStyle(quoteColor)
-                    .padding(.horizontal, 34)
-                    .padding(.vertical, 32)
-                    .padding(.bottom, 64)
             }
+            .padding(.bottom, 80)
         }
         // Siempre permite bounce para que el overscroll sea detectado
         .scrollBounceBehavior(.always)
@@ -307,6 +309,49 @@ struct ExpandedCardBack: View {
             guard !hasDismissed, overscroll > 60 else { return }
             hasDismissed = true
             onDismiss()
+        }
+    }
+}
+
+private struct BookCover: View {
+    let url: URL
+    @State private var image: UIImage?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let gold = ReadingTheme.bronze
+
+    var body: some View {
+        ZStack {
+            // Si falta la portada, conservar la misma encuadernación sin animación.
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(gold.opacity(0.09).gradient)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(gold.opacity(0.18), lineWidth: 0.5)
+                }
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(gold.opacity(0.16)).frame(width: 1).padding(.leading, 9)
+                }
+                .overlay {
+                    Image(systemName: "book.closed")
+                        .font(.system(size: 22, weight: .ultraLight))
+                        .foregroundStyle(gold.opacity(0.48))
+                }
+                .opacity(image == nil ? 1 : 0)
+
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.975)))
+            }
+        }
+        .accessibilityHidden(true)
+        .task(id: url) {
+            guard let data = await BookService.shared.cover(url), !Task.isCancelled,
+                  let cover = UIImage(data: data) else { return }
+            withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.36)) {
+                image = cover
+            }
         }
     }
 }

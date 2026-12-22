@@ -28,11 +28,10 @@ struct EditView: View {
     let isNewQuote: Bool
 
     // Paleta
-    private let bgColor     = Color(red: 0.071, green: 0.059, blue: 0.051)
-    private let cardBg      = Color(red: 0.11,  green: 0.094, blue: 0.082)
-    private let titleColor  = Color(red: 0.79,  green: 0.66, blue: 0.49)
-    private let quoteColor  = Color(red: 0.918, green: 0.890, blue: 0.847)
-    private let accentColor = Color(red: 0.48,  green: 0.384, blue: 0.282)
+    private let bgColor     = ReadingTheme.background
+    private let cardBg      = ReadingTheme.paper
+    private let titleColor  = ReadingTheme.bronze
+    private let quoteColor  = ReadingTheme.ink
 
     // ── Teclado ───────────────────────────────────────────────────────
     @State private var keyboardVisible = false
@@ -78,7 +77,13 @@ struct EditView: View {
     @State private var viewportHeight: CGFloat = 0
     @State private var maxScroll: CGFloat = 0
 
-    init(draft: Binding<Quote>, isNewQuote: Bool) {
+    @Binding private var canAdd: Bool
+    @Binding private var addRequest: Bool
+
+    init(draft: Binding<Quote>, isNewQuote: Bool,
+         canAdd: Binding<Bool> = .constant(false), addRequest: Binding<Bool> = .constant(false)) {
+        _canAdd = canAdd
+        _addRequest = addRequest
         _draft = draft
         self.isNewQuote = isNewQuote
     }
@@ -181,7 +186,7 @@ struct EditView: View {
                     }
                 }
                 .disabled(drag != nil)
-                .frame(height: 52)
+                .frame(height: ZigniIconButton.diameter)
                 .padding(.horizontal, 22)
                 .padding(.top, 24)
 
@@ -289,39 +294,6 @@ struct EditView: View {
                 }
             }
 
-            // ── Botón añadir pasaje ───────────────────────────────────
-            if selectedPassageIDs.isEmpty && drag == nil && !passageActionsBlocked {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Button {
-                            let newPassage = Passage()
-                            draft.passages.append(newPassage)
-                            draft.updatedAt = Date()
-                            pendingFocus = newPassage.id
-                        } label: {
-                            Text("+")
-                                .font(.system(size: 30, weight: .ultraLight))
-                                .foregroundStyle(accentColor)
-                                .frame(width: 48, height: 48)
-                        }
-                        .padding(.bottom, 52)
-                        .padding(.trailing, 32)
-                    }
-                }
-                .transition(.opacity)
-            }
-
-            // ── Notch de eliminar ─────────────────────────────────────
-            if !selectedPassageIDs.isEmpty {
-                VStack {
-                    Spacer()
-                    deleteNotch
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
             #if DEBUG && GESTURE_DIAGNOSTICS
             // ── Debug overlay ──────────────────────────────────────────
             VStack(spacing: 0) {
@@ -409,6 +381,26 @@ struct EditView: View {
             .animation(.default, value: gestureLog.count)
             .allowsHitTesting(true)
             #endif
+        }
+        .onChange(of: selectedPassageIDs.isEmpty && drag == nil && !passageActionsBlocked
+                  && pendingFocus == nil && (!isNewQuote || started), initial: true) { _, available in
+            canAdd = available
+        }
+        .onChange(of: addRequest, initial: true) { _, requested in
+            guard requested else { return }
+            addRequest = false
+            guard selectedPassageIDs.isEmpty, drag == nil, !passageActionsBlocked, pendingFocus == nil else { return }
+            let newPassage = Passage()
+            draft.passages.append(newPassage)
+            draft.updatedAt = Date()
+            pendingFocus = newPassage.id
+        }
+        .overlay(alignment: .bottom) {
+            if !selectedPassageIDs.isEmpty {
+                deleteNotch
+                    .padding(.bottom, 14)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .animation(.spring(duration: 0.35), value: selectedPassageIDs.isEmpty)
         .interactiveDismissDisabled(drag != nil || passageActionsBlocked)
@@ -529,7 +521,7 @@ struct EditView: View {
         .accessibilityAction(named: "Subir cita") { movePassage(passage.id, by: -1) }
         .accessibilityAction(named: "Bajar cita") { movePassage(passage.id, by: 1) }
         .clipShape(RoundedRectangle(cornerRadius: isReordering ? 16 : 0, style: .continuous))
-        .shadow(color: .black.opacity(isReordering ? 0.35 : 0), radius: isReordering ? 10 : 0, y: 5)
+        .shadow(color: ReadingTheme.shadow.opacity(isReordering ? 0.35 : 0), radius: isReordering ? 10 : 0, y: 5)
         .scaleEffect(isReordering && !reduceMotion ? 1.025 : 1)
         .offset(y: passageOffset(passage.id))
         // Medir la posición de reposo, sin incluir el desplazamiento visual.
@@ -573,7 +565,7 @@ struct EditView: View {
                 .background(
                     RoundedRectangle(cornerRadius: 16)
                         .fill(cardBg)
-                        .shadow(color: .black.opacity(0.35), radius: 14, y: 4)
+                        .shadow(color: ReadingTheme.shadow.opacity(0.35), radius: 14, y: 4)
                 )
                 .offset(y: -60)
                 .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
@@ -593,10 +585,9 @@ struct EditView: View {
             .background(
                 RoundedRectangle(cornerRadius: 23)
                     .fill(cardBg)
-                    .shadow(color: .black.opacity(0.25), radius: 10, y: 2)
+                    .shadow(color: ReadingTheme.shadow.opacity(0.25), radius: 10, y: 2)
             )
         }
-        .padding(.bottom, 44)
     }
 
     // MARK: - Helpers
@@ -611,28 +602,21 @@ struct EditView: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button {
+            ZigniIconButton(symbol: "doc.on.clipboard", label: "Pegar texto") {
                 UIApplication.shared.sendAction(
                     #selector(UIResponder.paste(_:)),
                     to: nil, from: nil, for: nil
                 )
                 withAnimation(.spring(duration: 0.25)) { clipboardText = nil }
-            } label: {
-                Text("pegar")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .tracking(1.5)
-                    .foregroundStyle(bgColor)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(titleColor))
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.leading, 18)
+        .padding(.trailing, 6)
+        .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(cardBg)
-                .shadow(color: .black.opacity(0.3), radius: 10, y: -2)
+                .shadow(color: ReadingTheme.shadow.opacity(0.3), radius: 10, y: -2)
         )
         .padding(.horizontal, 16)
         .padding(.bottom, 8)

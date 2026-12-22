@@ -10,12 +10,13 @@ struct SharedQuote: Identifiable {
 }
 
 struct QuoteShareView: View {
+    @Environment(\.colorScheme) private var scheme
     let item: SharedQuote
     @Environment(\.dismiss) private var dismiss
     @State private var artwork: Image?
     @State private var rendered = false
-    private let gold = Color(red: 0.79, green: 0.66, blue: 0.49)
-    private let paper = Color(red: 0.11, green: 0.094, blue: 0.082)
+    private let gold = ReadingTheme.bronze
+    private let paper = ReadingTheme.paper
 
     var body: some View {
         VStack(spacing: 22) {
@@ -33,7 +34,7 @@ struct QuoteShareView: View {
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
-                .foregroundStyle(.black)
+                .foregroundStyle(ReadingTheme.paper)
             } else if rendered {
                 ScrollView {
                     Text(item.text).font(.system(.title3, design: .serif)).lineSpacing(6)
@@ -50,7 +51,7 @@ struct QuoteShareView: View {
         }
         .padding(24)
         .tint(gold)
-        .preferredColorScheme(.dark)
+        .presentationBackground(ReadingTheme.background)
         .presentationDragIndicator(.visible)
         .task {
             artwork = render()
@@ -67,7 +68,7 @@ struct QuoteShareView: View {
                 Text(item.passage.text)
                     .font(.system(size: size, design: .serif))
                     .lineSpacing(5)
-                    .foregroundStyle(Color(red: 0.94, green: 0.91, blue: 0.86))
+                    .foregroundStyle(ReadingTheme.exportInk)
                 if !item.title.isEmpty {
                     Rectangle().fill(gold).frame(width: 32, height: 1)
                     Text(item.title.uppercased())
@@ -81,7 +82,8 @@ struct QuoteShareView: View {
                   measurement.size.height <= 378 else { continue }
             let renderer = ImageRenderer(content: content
                 .frame(width: 360, height: 450)
-                .background(paper.gradient))
+                .background(paper.gradient)
+                .environment(\.colorScheme, scheme))
             renderer.scale = 3
             if let image = renderer.uiImage { return Image(uiImage: image) }
         }
