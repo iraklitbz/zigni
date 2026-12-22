@@ -53,6 +53,7 @@ struct CardView: View {
 
     var body: some View {
         let items = pages
+        let illustrated = QuixoteEngraving.matches(quote.bookTitle)
         VStack(alignment: .leading, spacing: 0) {
             // ── Título del libro ──────────────────────────────
             Text(quote.bookTitle.isEmpty ? "título del libro" : quote.bookTitle)
@@ -91,6 +92,11 @@ struct CardView: View {
                         }
                     }
                     .scrollTargetLayout()
+                }
+                .background {
+                    if illustrated, let pageHeight {
+                        engraving(above: pageHeight)
+                    }
                 }
                 .onPreferenceChange(PassageHeights.self) { heights = $0 }
                 // Mantener el alto completo para que una cita larga pueda entrar
@@ -131,6 +137,17 @@ struct CardView: View {
                           items.contains(where: { $0.id == new }) else { return }
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
+            } else if illustrated, let passage = items.first {
+                sheet(passage)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        heights = [passage.id: height]
+                    }
+                    .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    .background {
+                        if let height = heights[passage.id] {
+                            engraving(above: height)
+                        }
+                    }
             } else {
                 sheet(items.first)
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
@@ -150,6 +167,15 @@ struct CardView: View {
         }
         .onScrollVisibilityChange(threshold: 0.65) { centered = $0 }
         .padding(.horizontal, 18)
+    }
+
+    private func engraving(above textHeight: CGFloat) -> some View {
+        QuixoteEngraving()
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, textHeight + 8)
+            .clipped()
+            .allowsHitTesting(false)
     }
 
     private func sheet(_ passage: Passage?) -> some View {
@@ -229,8 +255,8 @@ private struct PassageIndicator: View {
     ZStack {
         ReadingTheme.background.ignoresSafeArea()
         CardView(quote: Quote(
-            bookTitle: "El principito",
-            text: "Lo esencial es invisible a los ojos. Solo se ve bien con el corazón.",
+            bookTitle: "Don Quijote de la Mancha",
+            text: "El que lee mucho y anda mucho, ve mucho y sabe mucho.",
             createdAt: Date()
         ))
         .frame(height: 560)
