@@ -1,0 +1,160 @@
+import Foundation
+import SwiftUI
+
+struct RoseStudy: Decodable {
+    let source: String
+    let ink: Layer
+    let shade: Layer
+
+    struct Layer: Decodable {
+        let lines: [[CGFloat]]
+        let circles: [[CGFloat]]
+        let curves: [[CGFloat]]
+
+        func draw(_ c: CGContext, progress: CGFloat) {
+            for p in lines where p.count >= 4 && p.count.isMultiple(of: 2) {
+                c.move(to: CGPoint(x: p[0], y: p[1]))
+                for i in stride(from: 2, to: p.count, by: 2) {
+                    c.addLine(to: CGPoint(x: p[i], y: p[i+1]))
+                }
+            }
+            for p in curves where p.count == 8 {
+                c.move(to: CGPoint(x: p[0], y: p[1]))
+                c.addCurve(to: CGPoint(x: p[6], y: p[7]), control1: CGPoint(x: p[2], y: p[3]),
+                           control2: CGPoint(x: p[4], y: p[5]))
+            }
+            for p in circles where p.count == 3 && p[2] > 0 {
+                c.addEllipse(in: CGRect(x: p[0]-p[2], y: p[1]-p[2], width: 2*p[2], height: 2*p[2]))
+            }
+            c.strokeEngraving(progress)
+        }
+    }
+
+    static let bundled: RoseStudy? = {
+        guard let url = Bundle.main.url(forResource: "RoseStudy", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(RoseStudy.self, from: data)
+    }()
+
+    func draw(_ c: CGContext, progress: CGFloat = 1) {
+        c.setLineCap(.round)
+        c.setLineJoin(.round)
+        c.setAlpha(0.25)
+        c.setLineWidth(0.65)
+        shade.draw(c, progress: (progress - 0.48) / 0.52)
+        c.setAlpha(0.49)
+        c.setLineWidth(1)
+        ink.draw(c, progress: progress / 0.82)
+    }
+}
+
+extension RoseStudy {
+    private static let disk = BookCache()
+    // Limpieza puntual de dos grabados retirados. No afecta a futuras versiones de las obras.
+    private static let cleanup = Task {
+        let marker = "removedEngravings.20261222"
+        guard !UserDefaults.standard.bool(forKey: marker) else { return }
+        do {
+            try await disk.removeDrawings(digests: [
+                "1ccd3c3a93689bd35e8759704759968525fff215bfe4f4dd7b488d5fe7620a6a",
+                "248439d5e2c39362a478908ce996d3ed3e6b6963e6557a1d1e9b0ad7971b4209"
+            ])
+            for id in ["OL1168083W", "OL3511459W"] {
+                for query in ["", "?v=2"] {
+                    if let url = URL(string: "https://zigni-api.iraklitbz.workers.dev/api/books/\(id)/illustration" + query) {
+                        URLCache.shared.removeCachedResponse(for: URLRequest(url: url))
+                    }
+                }
+            }
+            UserDefaults.standard.set(true, forKey: marker)
+        } catch {
+            // Si el almacenamiento está bloqueado, reintentar en el próximo arranque.
+        }
+    }
+
+    // Solo la sesión privada de Xcode puede solicitar dibujos nuevos.
+    private static var personalToken: String? {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["ZIGNI_PERSONAL_TOKEN"]
+        #else
+        return nil
+        #endif
+    }
+
+    static func load(title: String, workID: String?, info: BookInfo? = nil) async -> RoseStudy? {
+        await cleanup.value
+        let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let revision = normalized == "el nombre de la rosa" ? "v1" : "v2"
+        let key = "illustration:" + revision + ":" + normalized
+        let entry = await disk.read(key)
+        if let entry, let art = try? JSONDecoder().decode(Self.self, from: entry.data) {
+            return art
+        }
+        guard let workID, workID.range(of: #"^OL[0-9]{1,16}W$"#, options: .regularExpression) != nil,
+              let url = URL(string: "https://zigni-api.iraklitbz.workers.dev/api/books/\(workID)/illustration") else { return nil }
+        let remoteKey = url.absoluteString + ":" + revision
+        let endpoint = url.appending(queryItems: [URLQueryItem(name: "v", value: String(revision.dropFirst())),
+                                                  URLQueryItem(name: "catalog", value: "3")])
+        if let cached = await disk.read(remoteKey) {
+            if personalToken == nil && cached.data.isEmpty && cached.age < 3600 { return nil }
+            if let art = try? JSONDecoder().decode(Self.self, from: cached.data) {
+                await disk.write(cached.data, for: key)
+                return art
+            }
+        }
+        do {
+            let request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+            var (data, response) = try await URLSession.shared.data(for: request)
+            if (response as? HTTPURLResponse)?.statusCode == 404 {
+                guard let token = personalToken, !token.isEmpty, let info,
+                      let catalogTitle = info.catalogTitle else {
+                    await disk.write(Data(), for: remoteKey)
+                    return nil
+                }
+                let declined = remoteKey + ":no-motif:3:" + (info.description.isEmpty ? "title" : "synopsis")
+                if let previous = await disk.read(declined), previous.age < 86400 { return nil }
+                var post = URLRequest(url: url, timeoutInterval: 100)
+                post.httpMethod = "POST"
+                post.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+                post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                post.httpBody = try JSONEncoder().encode([
+                    "title": catalogTitle, "authors": info.authors,
+                    "synopsis": String(info.description.prefix(1800))
+                ])
+                let (_, result) = try await URLSession.shared.data(for: post)
+                let status = (result as? HTTPURLResponse)?.statusCode
+                if status == 422 {
+                    await disk.write(Data(), for: declined)
+                    return nil
+                }
+                guard status == 200 || status == 409 else {
+                    #if DEBUG
+                    print("Grabado: error HTTP", status ?? 0)
+                    #endif
+                    return nil
+                }
+                for attempt in 0..<8 {
+                    if status == 409 || attempt > 0 { try await Task.sleep(for: .seconds(2 + attempt)) }
+                    (data, response) = try await URLSession.shared.data(for: request)
+                    if (response as? HTTPURLResponse)?.statusCode != 404 { break }
+                }
+            }
+            guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 100_000 else { return nil }
+            let art = try JSONDecoder().decode(Self.self, from: data)
+            await disk.write(data, for: remoteKey)
+            await disk.write(data, for: key)
+            return art
+        } catch { return nil }
+    }
+}
+
+extension CGContext {
+    func strokeEngraving(_ fraction: CGFloat) {
+        if fraction >= 1 { strokePath(); return }
+        let original = path
+        beginPath()
+        guard fraction > 0, let original else { return }
+        addPath(Path(original).trimmedPath(from: 0, to: fraction).cgPath)
+        strokePath()
+    }
+}

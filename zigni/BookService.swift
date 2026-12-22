@@ -2,10 +2,12 @@ import Foundation
 
 struct BookInfo: Codable {
     let authors: String
-    let description: String
+    var description: String
     let coverURL: URL?
     let detailsUnavailable: Bool
     var lookupVersion: Int? = nil
+    var workID: String? = nil
+    var catalogTitle: String? = nil
 }
 
 @MainActor
@@ -42,19 +44,21 @@ final class BookService {
             // Un resultado vacío confirmado se vuelve a consultar al día siguiente.
             if !refresh && entry.data.isEmpty && entry.age < 86400 { return nil }
             stale = try? JSONDecoder().decode(BookInfo.self, from: entry.data)
-            if !refresh, let stale {
+            if !refresh, let stale, stale.lookupVersion == 4 {
                 if !stale.description.isEmpty && entry.age < lifetime { return stale }
                 // Las fichas antiguas sin texto deben repararse en el siguiente giro.
-                if stale.description.isEmpty, stale.lookupVersion == 2, entry.age < 86400 { return stale }
+                if stale.description.isEmpty, entry.age < 86400 { return stale }
             }
         }
         do {
-            guard let info = try await lookup(title) else {
+            guard var info = try await lookup(title) else {
                 if let stale { return stale }
                 await disk.write(Data(), for: key)
                 return nil
             }
-            if info.description.isEmpty, let stale, !stale.description.isEmpty { return stale }
+            if info.description.isEmpty, let stale, !stale.description.isEmpty {
+                info.description = stale.description
+            }
             if info.detailsUnavailable { return info }
             if let data = try? JSONEncoder().encode(info) { await disk.write(data, for: key) }
             return info
@@ -148,9 +152,13 @@ final class BookService {
         var unavailable = details == nil
         if synopsis.isEmpty {
             let alternate = candidates.first { $0.key != hit.key && $0.matches(title) }
-            let fallback = alternate?.workURL?.appendingPathExtension("json")
-                ?? hit.editions?.docs.first?.url
-            if let fallback {
+            var fallbacks = [alternate?.workURL?.appendingPathExtension("json"),
+                             hit.editions?.docs.first?.url].compactMap { $0 }
+            if title == "el nombre de la rosa", work.lastPathComponent != "OL8996439W",
+               let canonical = URL(string: "https://openlibrary.org/works/OL8996439W.json") {
+                fallbacks.append(canonical)
+            }
+            for fallback in fallbacks where synopsis.isEmpty {
                 do {
                     let other: Work = try await request(fallback)
                     synopsis = Self.synopsis(other.description ?? "")
@@ -170,7 +178,9 @@ final class BookService {
             description: synopsis,
             coverURL: cover.flatMap { URL(string: "https://covers.openlibrary.org/b/id/\($0)-M.jpg?default=false") },
             detailsUnavailable: unavailable,
-            lookupVersion: 2
+            lookupVersion: 4,
+            workID: work.lastPathComponent,
+            catalogTitle: matches.isEmpty ? nil : hit.title
         )
     }
 

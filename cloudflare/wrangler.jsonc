@@ -1,0 +1,6 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zigni-api",
+  "main": "src/index.js",
+  "compatibility_date": "2025-10-11"
+}

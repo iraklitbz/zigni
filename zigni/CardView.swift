@@ -15,6 +15,12 @@ private struct PassageHeights: PreferenceKey {
 
 struct CardView: View {
     let quote: Quote
+    var showingBack = false
+    var artRevision = 0
+    @State private var downloadedRose: RoseStudy?
+    @State private var artTitle = ""
+    @State private var drawingProgress: CGFloat = 1
+    @State private var traceRequest = 0
     var fontReady = false
     var titleReady = false
     var memory: Passage? = nil
@@ -53,7 +59,9 @@ struct CardView: View {
 
     var body: some View {
         let items = pages
-        let illustrated = QuixoteEngraving.matches(quote.bookTitle)
+        let title = quote.bookTitle
+        let art = artTitle == title ? downloadedRose : nil
+        let illustrated = art != nil || BookEngraving.matches(title)
         VStack(alignment: .leading, spacing: 0) {
             // ── Título del libro ──────────────────────────────
             Text(quote.bookTitle.isEmpty ? "título del libro" : quote.bookTitle)
@@ -92,11 +100,6 @@ struct CardView: View {
                         }
                     }
                     .scrollTargetLayout()
-                }
-                .background {
-                    if illustrated, let pageHeight {
-                        engraving(above: pageHeight)
-                    }
                 }
                 .onPreferenceChange(PassageHeights.self) { heights = $0 }
                 // Mantener el alto completo para que una cita larga pueda entrar
@@ -137,23 +140,37 @@ struct CardView: View {
                           items.contains(where: { $0.id == new }) else { return }
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
-            } else if illustrated, let passage = items.first {
-                sheet(passage)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        heights = [passage.id: height]
-                    }
-                    .frame(maxHeight: .infinity, alignment: .bottomLeading)
-                    .background {
-                        if let height = heights[passage.id] {
-                            engraving(above: height)
-                        }
-                    }
             } else {
                 sheet(items.first)
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
+        .task(id: [title, String(artRevision)]) {
+            guard art == nil else { return }
+            if let drawing = await RoseStudy.load(title: title, workID: nil), !Task.isCancelled {
+                artTitle = title
+                downloadedRose = drawing
+                if !showingBack && artRevision > 0 && !illustrated { traceRequest += 1 }
+            }
+        }
+        .onChange(of: showingBack) { _, back in
+            if !back && illustrated { traceRequest += 1 }
+        }
+        .task(id: traceRequest) {
+            guard traceRequest > 0, !reduceMotion else { drawingProgress = 1; return }
+            // Separar el reinicio del trazo de la transacción que gira la tarjeta.
+            withTransaction(Transaction(animation: nil)) { drawingProgress = 0 }
+            do { try await Task.sleep(for: .milliseconds(230)) } catch { return }
+            withAnimation(.easeInOut(duration: 2.4)) { drawingProgress = 1 }
+        }
         .coordinateSpace(name: "cardFace")
+        .background {
+            if illustrated {
+                BookEngraving(title: title, rose: art, progress: drawingProgress)
+                    .aspectRatio(360.0 / 236.0, contentMode: .fit)
+                    .padding(.horizontal, 12)
+            }
+        }
         .background(cardBG)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay {
@@ -167,15 +184,6 @@ struct CardView: View {
         }
         .onScrollVisibilityChange(threshold: 0.65) { centered = $0 }
         .padding(.horizontal, 18)
-    }
-
-    private func engraving(above textHeight: CGFloat) -> some View {
-        QuixoteEngraving()
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-            .padding(.bottom, textHeight + 8)
-            .clipped()
-            .allowsHitTesting(false)
     }
 
     private func sheet(_ passage: Passage?) -> some View {

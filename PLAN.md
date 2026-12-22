@@ -2,13 +2,15 @@
 
 ## Para retomar
 
-**Próxima sesión en `feature/fetchdata`.** Empezar por [Grabados generativos bajo petición](#grabados-generativos-bajo-petición). Probar primero tres diseños manuales en tarjetas reales, sin IA ni servidor.
+**Rama activa `feature/front-page`** · Último commit al cierre `db77ade`. Hay cambios locales y archivos nuevos sin commit, incluidos el Worker y los recursos de dibujo. El Worker ya está desplegado. Revisar `git status --short` antes de cambiar de rama.
 
-La sesión del 22 de diciembre parte de `main` tras integrar `feature/pages` en `8d38527`.
+**Siguiente prueba en iPhone** · [Grabados automáticos](#grabados-automáticos). Probar *1984* y *Stoner* desde Xcode con el catálogo 3. Se retiraron los dos grabados de Cloudflare. Falta confirmar la limpieza en el teléfono y evaluar qué elige el modelo. Reservar la primera generación para la prueba del usuario.
 
 **Decisión de diseño validada en iPhone.** Mantener la apertura adaptativa. Una cita corta se despliega en su sitio y una larga sube para que se vea el principio. La tarjeta exterior conserva el hojeo horizontal con puntos dorados. Se descartaron el pliegue y el borde dentado.
 
-**Primera prueba pendiente.** Verificar las tres acciones del pie añadidas al final de la sesión. Usar un libro con cinco citas, una de ellas de varios párrafos.
+### Regresión del pie de cita
+
+Verificar las tres acciones del pie. Usar un libro con cinco citas, una de ellas de varios párrafos.
 
 1. Abrir la segunda cita. Comprobar que estrella, copiar y compartir aparecen abajo a la derecha sin mover el texto ni cambiar la altura de la caja.
 2. Destacarla, cerrar el libro y comprobar la portada. Volver a entrar, quitar la estrella y confirmar que vuelve la última cita por defecto.
@@ -116,8 +118,8 @@ Al confirmar el giro, se ocultan el índice y el botón +. La consulta comienza 
 - El archivo local es `Documents/zigni_quotes.json`. La escritura es atómica. Un archivo ausente carga ejemplos, una lista vacía se respeta y un archivo ilegible bloquea la escritura. Evitar reinstalar la app para depurar si contiene citas reales.
 - Al crear, los títulos iguales tras recortar espacios y comparar sin distinguir mayúsculas se agrupan. Las citas sin título quedan separadas. Renombrar una tarjeta existente no fusiona libros. Los homónimos siguen siendo un caso pendiente.
 - El dorso usa el título local, autoría, sinopsis y portada mediana. Se conserva el primer bloque no vacío entre líneas de guiones y se interpreta el Markdown en línea. El primer bloque puede estar en otro idioma.
-- La primera consulta requiere búsqueda y ficha de obra, más la imagen si existe. La búsqueda compara también títulos de ediciones y usa el número de ediciones para distinguir duplicados del mismo autor. Si falta texto se consulta como máximo otro registro del mismo autor y título o una edición de la obra. «Volver a buscar sinopsis» omite la caché. Las fichas antiguas sin texto se revisan al abrirlas. Si sigue faltando, se reintenta tras 24 horas. La caché de `Library/Caches/ZigniBooks-v1` guarda la ficha por título normalizado y la portada por URL. Se reutilizan 30 días. Si la actualización falla, se intenta recuperar la copia anterior. Una búsqueda sin coincidencias o una portada con HTTP 404 sin copia previa se recuerdan 24 horas. Los fallos de red no se guardan como resultados negativos.
-- Límite local de 50 MiB de datos. Se descartan los archivos más antiguos. iOS puede liberar la caché. Los dispositivos no la comparten. Antes de contratar infraestructura, medir volumen y revisar las [pautas de Open Library](https://openlibrary.org/developers/api).
+- La primera consulta requiere búsqueda y ficha de obra, más la imagen si existe. La búsqueda compara también títulos de ediciones y usa el número de ediciones para distinguir duplicados del mismo autor. Si falta texto se prueban una obra alternativa y una edición cuando existen. Para *El nombre de la rosa* también se consulta la ficha canónica si hace falta. «Volver a buscar sinopsis» omite la caché. Las fichas antiguas sin texto se revisan al abrirlas. Si sigue faltando, se reintenta tras 24 horas. La caché de `Library/Caches/ZigniBooks-v1` guarda la ficha por título normalizado y la portada por URL. Se reutilizan 30 días. Si la actualización falla, se intenta recuperar la copia anterior. Una búsqueda sin coincidencias o una portada con HTTP 404 sin copia previa se recuerdan 24 horas. Los fallos de red no se guardan como resultados negativos.
+- Límite local de 50 MiB de datos. Se descartan los archivos más antiguos. iOS puede liberar la caché. Cada dispositivo conserva su propia copia. Los grabados también se comparten mediante Cloudflare D1.
 - Open Library busca por título con preferencia por español. Usa la obra para obtener la descripción y una portada alternativa. Distingue ausencia de resultados, error de red y falta de sinopsis. La selección automática puede equivocarse con títulos ambiguos.
 
 ## Verificación
@@ -131,7 +133,14 @@ swiftc zigni/{Quote,QuotesStore,BookService,BookCache,PassageReorder,PassageRead
 
 La salida esperada es `Core checks passed`. Las pruebas usan un archivo temporal y respuestas simuladas. Cubren guardado, agrupación, borrado y recuperación, protección ante datos dañados, reencuentro, índice, reordenación con alturas distintas y cancelación, cinco casos de apertura adaptativa y lectura de una respuesta de Open Library.
 
-La compilación completa desde el entorno de Codex quedó bloqueada por el servidor de macros de SwiftUI y el acceso a CoreSimulator. Se comprobó el tipado con una copia temporal que sustituía la macro State por el envoltorio de propiedad y omitía las previews. Esa comprobación no valida el comportamiento visual. En Xcode seleccionar un iPhone o simulador concreto y ejecutar con ⌘R.
+Al cierre pasaron las pruebas Swift, las tres pruebas del Worker y la compilación para simulador. Se pueden repetir sin consumir saldo con las dos líneas anteriores y estos comandos.
+
+```sh
+(cd cloudflare && npm test)
+xcodebuild -scheme zigni -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+La prueba de caché comprueba que se eliminan ambas copias del mismo dibujo y se conserva la ficha del libro. Las pruebas del Worker simulan el modelo. La calidad artística y la correspondencia con la historia siguen requiriendo revisión visual.
 
 ### Prueba de regresión de la edición en iPhone
 
@@ -146,46 +155,36 @@ En la grabación original de Zigni, desde el segundo 6, la cita salta al final y
 - [ ] Descarga inicial de ambas fuentes y reapertura sin red. Valorar incluir los archivos y sus licencias en la app.
 - [ ] Open Library con títulos españoles, homónimos, conexión lenta, sin cobertura y reintento.
 
-## Grabados generativos bajo petición
+## Grabados automáticos
 
-**Estado** — Propuesta acordada, pendiente de prototipo. Las tarjetas siguen limpias por defecto. El objetivo es que cada libro tenga una identidad visual propia dentro de la misma colección editorial, con la cita como protagonista.
+### Qué probar primero
 
-### Primera sesión de diseño
+1. Ejecutar `zigni` en Debug desde Xcode con ⌘R y el iPhone seleccionado. Conservar la instalación y las citas. La primera carga de grabados limpia las copias retiradas por huella y URL. Comprobar que desaparecieron las mariposas de *1984* y el árbol de *Stoner*.
+2. Girar *1984* deslizando sobre el espacio libre. Revisar que la ficha sea de George Orwell y anotar si trae sinopsis. Volver a la tarjeta antes de que termine el dibujo. Mantener la app activa. El grabado debe trazarse al llegar.
+3. Repetir con *Stoner* de John Williams. Esta vez esperar en la ficha y comprobar la animación al volver. Valorar si el motivo se reconoce, si pertenece a la historia y si deja leer la cita.
+4. Repetir ambos giros y reabrir sin conexión. Comprobar que el dibujo persiste aunque la ficha no tenga red. Alternar citas cortas y largas, modo día y noche y Reducir movimiento.
+5. Si falta un dibujo, consultar [diagnóstico del Worker](cloudflare/README.md#diagnóstico-de-la-prueba). Evitar borrar toda la caché o reinstalar. Un dibujo satisfactorio debe reutilizarse en el siguiente giro.
 
-1. Preparar tres ejemplos manuales en las vistas previas de `CardView.swift`. Usar *El principito* para órbitas y estrellas, *Siddhartha* para ondas de río y *1984* para geometría lineal. Como cuarto ejemplo opcional, formas botánicas entrelazadas para *Cien años de soledad*.
-2. Dibujar con `Canvas` y `Path` de SwiftUI. Probar trazos finos al 4–7 % de opacidad, dorados en Noche y sepia en Día. Usar la paleta de `ReadingTheme.swift`. Comparar con y sin una textura de papel muy tenue.
-3. Situar el grabado entre el título y la cita. Desvanecerlo antes del texto. Si queda poco espacio, reducirlo u ocultarlo. Mantener el dibujo estable al hojear las citas del mismo libro. La capa decorativa debe ignorar los toques y VoiceOver.
-4. Comparar en el iPhone con la tarjeta actual, con citas de una y diez líneas y en ambos temas. Verificar legibilidad, fluidez, giro al dorso y deslizamiento entre citas. Elegir los diseños antes de ampliar la colección, con unas doce familias como posibilidad futura.
+### Estado al cierre del 22 de diciembre
 
-### Interacción prevista
+| Obra | Identificador | Estado comprobado |
+| --- | --- | --- |
+| *1984* | `OL1168083W` | Grabado v2 eliminado de D1. GET 404. Pendiente de nueva prueba. |
+| *Stoner* | `OL3511459W` | Grabado v2 eliminado de D1. GET 404. Pendiente de nueva prueba. |
+| *Cien años de soledad* | `OL274505W` | Mariposas en vuelo, v2 conservada. GET 200. |
+| *El Principito* | `OL34766796W` | Rosa y asteroide, v2 conservada. |
+| *El nombre de la rosa* | `OL8996439W` | Grabado remoto v1 y copia de respaldo incluida en la app. |
+| *Don Quijote* | Local | Molinos dibujados en Swift, sin petición de generación. |
 
-Mantener pulsada la tarjeta y elegir «Ilustrar libro» junto al icono de destellos. Revelar el grabado trazando sus líneas una vez. En reposo queda quieto. Probar un movimiento mínimo al desplazar la biblioteca y respetar «Reducir movimiento». Ofrecer «Quitar ilustración» en el mismo menú. La preferencia pertenece al usuario y al libro. Ninguna consulta de IA se dispara al arrancar, hacer scroll o pasar de cita.
+### Cómo funciona
 
-### Cómo elegir y conservar el dibujo
-
-La app dibuja el grabado. El clasificador solo elige parámetros entre motivos disponibles. Ejemplo orientativo para *El principito*:
-
-```json
-{
-  "version": 1,
-  "pattern": "celestial",
-  "elements": ["planet", "stars", "rose"],
-  "composition": "orbital",
-  "density": 0.35,
-  "rotation": 12,
-  "seed": 1943
-}
-```
-
-- Generar la semilla de forma estable en la app y guardar la receta versionada para reproducir el mismo dibujo sin conexión. Validar los motivos, la densidad y el giro antes de dibujar.
-- Tras validar los diseños, probar [Apple Foundation Models](https://developer.apple.com/documentation/foundationmodels) en dispositivos compatibles. Usar título, autor y sinopsis disponible. Si falta información o el modelo local no está disponible, ofrecer un patrón abstracto determinista o elección manual.
-- Si hace falta ampliar la compatibilidad, valorar una API externa detrás de un servidor que proteja la clave y limite peticiones. Consultar primero la caché compartida por identificador de obra y versión del diseño. Si falta el identificador, usar título y autor normalizados para reducir confusiones entre homónimos. Reutilizar la receta entre usuarios sin compartir sus citas ni sus preferencias.
-- Más adelante, probar el mismo grabado en las imágenes de `QuoteShareView.swift`.
-
-### Presupuesto orientativo
-
-El prototipo manual y la clasificación en el dispositivo no requieren contratar una API. Para la alternativa remota se estimaron 1.000 tokens de entrada y 200 de salida por clasificación, a 0,10 USD y 0,50 USD por millón respectivamente. Esto equivale a 0,0002 USD por consulta, 0,20 USD por 1.000 libros únicos o 2 USD por 10.000 si cada libro se clasifica una sola vez. No incluye infraestructura, reintentos ni impuestos. Revisar [modelo y tarifas](https://developers.openai.com/api/docs/models/gpt-6-luna) antes de contratar.
+- `CardView.swift` mantiene el grabado centrado detrás de la cita sin capturar gestos. `QuixoteEngraving.swift` y `RoseStudy.swift` dibujan contornos y sombras con SwiftUI y Core Graphics. Al volver del giro hay una pausa de 0,23 s y un trazado de 2,4 s. Reducir movimiento muestra el resultado directamente.
+- `SwipeableCard.swift` obtiene la ficha de `BookService.swift`. `ContentView.swift` inicia la descarga independiente del cierre del dorso. La generación requiere una coincidencia de catálogo y autorización personal. La biblioteca y el cambio de cita solo necesitan la copia local.
+- El primer experimento pedía coordenadas al modelo y producía formas confusas. La segunda versión delegó las curvas en código, pero siete motivos y solo título y autor daban asociaciones débiles. El catálogo 3 añade sinopsis, trece motivos y la opción de descartar propuestas. La versión de almacenamiento sigue siendo v2. Los aciertos de caché se conservan.
+- El objetivo es que la elección sea automática. Evitar asignar dibujos a títulos concretos para superar las pruebas. Si los resultados siguen siendo débiles, comparar la ficha identificada, el contexto disponible y los motivos que faltan antes de cambiar el razonamiento o el modelo. Aumentar el tiempo de razonamiento queda como experimento pendiente.
 
 ## Ideas sin priorizar
 
 Autocompletar títulos, buscar dentro de las citas, limpiar saltos de línea del escáner, añadir número de página, vista compacta mediante pellizco, widget, sincronización con iCloud y exportación de la biblioteca. Estas ideas quedan abiertas para futuras sesiones.
+
+Valorar una suscripción Pro con cuota de generaciones nuevas y mantener la reutilización de grabados existentes. Sin suscripciones implementadas. También queda abierta la idea de llevar el dibujo a la imagen compartida de una cita.
