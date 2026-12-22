@@ -1,0 +1,20 @@
+{
+  "name": "zigni-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "rose": "node scripts/rose.js",
+    "dev": "wrangler dev --local",
+    "login": "wrangler login",
+    "whoami": "wrangler whoami",
+    "check": "wrangler deploy --dry-run",
+    "setup": "node scripts/setup.js",
+    "test": "node --test",
+    "deploy": "wrangler deploy --config wrangler.remote.json",
+    "verify": "node scripts/verify.js",
+    "predeploy": "npm run verify"
+  },
+  "devDependencies": {
+    "wrangler": "^4.44.0"
+  }
+}

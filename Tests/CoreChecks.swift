@@ -16,6 +16,10 @@ private final class LibraryStub: URLProtocol {
                 json = #"{"docs":[{"key":"OL5W","title":"Cien años de soledad","author_name":["García Márquez"],"edition_count":1},{"key":"OL6W","title":"One hundred years of solitude","author_name":["García Márquez"],"edition_count":90,"editions":{"docs":[{"key":"OL8M","title":"Cien años de soledad"}]}},{"key":"OL7W","title":"Cien años de soledad","author_name":["Otro"],"edition_count":200}]}"#
                 break
             }
+            if url.absoluteString.contains("el%20nombre%20de%20la%20rosa") {
+                json = #"{"docs":[{"key":"/works/OL3W","title":"El nombre de la rosa"}]}"#
+                break
+            }
             if url.absoluteString.contains("rosa") {
                 json = #"{"docs":[{"key":"/works/OL3W","title":"El nombre de la rosa","editions":{"docs":[{"key":"/books/OL4M"}]}}]}"#
                 break
@@ -24,6 +28,8 @@ private final class LibraryStub: URLProtocol {
             json = #"{"docs":[{"key":"OL1W","title":"Other"},{"key":"/works/OL2W","title":"C++","author_name":["A"]}]}"#
         case "/works/OL6W.json":
             json = #"{"description":{"value":"Macondo"}}"#
+        case "/works/OL8996439W.json":
+            json = #"{"description":{"value":"La abadía"}}"#
         case "/works/OL3W.json":
             json = "{}"
         case "/books/OL4M.json":
@@ -127,8 +133,12 @@ struct CoreChecks {
         await cache.write(empty, for: "es:cien años de soledad")
         let translated = try await service.fetch(title: "Cien años de soledad")
         precondition(translated?.description == "Macondo")
+        precondition(translated?.workID == "OL6W" && translated?.catalogTitle == "One hundred years of solitude")
         let rose = try await service.fetch(title: "El nombre de la rosa")
-        precondition(rose?.description == "Sinopsis de la edición")
+        precondition(rose?.description == "La abadía")
+        let edition = try await service.fetch(title: "nombre de la rosa")
+        precondition(edition?.description == "Sinopsis de la edición")
+        precondition(edition?.workID == "OL3W")
         let book = try await service.fetch(title: " C++ ")
         precondition(book?.authors == "A" && book?.description == "Texto")
         precondition(book?.coverURL?.path == "/b/id/42-M.jpg")
@@ -147,6 +157,14 @@ struct CoreChecks {
         let cachedA = await small.read("a")
         let cachedB = await small.read("b")
         precondition((cachedA == nil) != (cachedB == nil))
+        let retired = Data("abc".utf8)
+        await cache.write(retired, for: "drawing:title")
+        await cache.write(retired, for: "drawing:work")
+        try await cache.removeDrawings(digests: ["ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"])
+        let byTitle = await cache.read("drawing:title")
+        let byWork = await cache.read("drawing:work")
+        let kept = await cache.read("es:c++")
+        precondition(byTitle == nil && byWork == nil && kept != nil)
         print("Core checks passed")
     }
 

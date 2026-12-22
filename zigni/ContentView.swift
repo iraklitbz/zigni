@@ -23,6 +23,22 @@ struct ContentView: View {
     @State private var cardError = false
 
     // ── Flip / expansión del dorso ────────────────────────────────────
+    @State private var loadingArt: Set<String> = []
+    @State private var artRevision: [String: Int] = [:]
+
+    private func requestArt(_ title: String, info: BookInfo) {
+        let rose = BookEngraving.isRose(title)
+        guard rose || !BookEngraving.matches(title),
+              let id = rose ? "OL8996439W" : info.workID,
+              loadingArt.insert(title).inserted else { return }
+        // La descarga sobrevive al cierre de la ficha y al reciclado de la tarjeta.
+        Task {
+            defer { loadingArt.remove(title) }
+            if await RoseStudy.load(title: title, workID: id, info: info) != nil {
+                artRevision[title, default: 0] += 1
+            }
+        }
+    }
     @State private var flippedCardID: Quote.ID? = nil   // qué tarjeta está girada
     @State private var expandedCardID: Quote.ID? = nil  // qué tarjeta está expandida a pantalla completa
 
@@ -53,6 +69,8 @@ struct ContentView: View {
                     ) {
                         CardView(
                             quote: quote,
+                            showingBack: flippedCardID == quote.id,
+                            artRevision: artRevision[quote.bookTitle, default: 0],
                             fontReady: fontReady,
                             titleReady: titleReady,
                             memory: memory?.id == quote.id ? memory?.passage : nil
@@ -85,7 +103,7 @@ struct ContentView: View {
                    let eq  = store.quotes.first(where: { $0.id == eid }) {
                     let expanded = expandedCardID == eid
                     let last = eid == store.index.cards.last?.id
-                    ExpandedCardBack(bookTitle: eq.bookTitle) {
+                    ExpandedCardBack(onWork: { requestArt(eq.bookTitle, info: $0) }, bookTitle: eq.bookTitle) {
                         withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.42, bounce: 0.06)) {
                             flippedCardID  = nil
                             expandedCardID = nil

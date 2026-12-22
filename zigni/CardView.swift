@@ -15,6 +15,12 @@ private struct PassageHeights: PreferenceKey {
 
 struct CardView: View {
     let quote: Quote
+    var showingBack = false
+    var artRevision = 0
+    @State private var downloadedRose: RoseStudy?
+    @State private var artTitle = ""
+    @State private var drawingProgress: CGFloat = 1
+    @State private var traceRequest = 0
     var fontReady = false
     var titleReady = false
     var memory: Passage? = nil
@@ -53,6 +59,9 @@ struct CardView: View {
 
     var body: some View {
         let items = pages
+        let title = quote.bookTitle
+        let art = artTitle == title ? downloadedRose : nil
+        let illustrated = art != nil || BookEngraving.matches(title)
         VStack(alignment: .leading, spacing: 0) {
             // ── Título del libro ──────────────────────────────
             Text(quote.bookTitle.isEmpty ? "título del libro" : quote.bookTitle)
@@ -136,7 +145,32 @@ struct CardView: View {
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
+        .task(id: [title, String(artRevision)]) {
+            guard art == nil else { return }
+            if let drawing = await RoseStudy.load(title: title, workID: nil), !Task.isCancelled {
+                artTitle = title
+                downloadedRose = drawing
+                if !showingBack && artRevision > 0 && !illustrated { traceRequest += 1 }
+            }
+        }
+        .onChange(of: showingBack) { _, back in
+            if !back && illustrated { traceRequest += 1 }
+        }
+        .task(id: traceRequest) {
+            guard traceRequest > 0, !reduceMotion else { drawingProgress = 1; return }
+            // Separar el reinicio del trazo de la transacción que gira la tarjeta.
+            withTransaction(Transaction(animation: nil)) { drawingProgress = 0 }
+            do { try await Task.sleep(for: .milliseconds(230)) } catch { return }
+            withAnimation(.easeInOut(duration: 2.4)) { drawingProgress = 1 }
+        }
         .coordinateSpace(name: "cardFace")
+        .background {
+            if illustrated {
+                BookEngraving(title: title, rose: art, progress: drawingProgress)
+                    .aspectRatio(360.0 / 236.0, contentMode: .fit)
+                    .padding(.horizontal, 12)
+            }
+        }
         .background(cardBG)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay {
@@ -229,8 +263,8 @@ private struct PassageIndicator: View {
     ZStack {
         ReadingTheme.background.ignoresSafeArea()
         CardView(quote: Quote(
-            bookTitle: "El principito",
-            text: "Lo esencial es invisible a los ojos. Solo se ve bien con el corazón.",
+            bookTitle: "Don Quijote de la Mancha",
+            text: "El que lee mucho y anda mucho, ve mucho y sabe mucho.",
             createdAt: Date()
         ))
         .frame(height: 560)

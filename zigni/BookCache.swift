@@ -25,6 +25,19 @@ actor BookCache {
         return (data, max(0, -date.timeIntervalSinceNow))
     }
 
+    // Retira todas las copias del mismo dibujo, incluidas las guardadas con títulos alternativos.
+    func removeDrawings(digests: Set<String>) throws {
+        guard files.fileExists(atPath: directory.path) else { return }
+        let entries = try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])
+        for url in entries {
+            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size > 0, size <= 100_000 else { continue }
+            let data = try Data(contentsOf: url)
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            if digests.contains(digest) { try files.removeItem(at: url) }
+        }
+    }
+
     func write(_ data: Data, for key: String) {
         guard data.count <= limit else { return }
         do {

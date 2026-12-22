@@ -165,6 +165,7 @@ private struct BookshelfLoader: View {
 // MARK: - Vista expandida a pantalla completa
 
 struct ExpandedCardBack: View {
+    var onWork: (BookInfo) -> Void = { _ in }
     let bookTitle: String
     let onDismiss: () -> Void
 
@@ -225,8 +226,12 @@ struct ExpandedCardBack: View {
             isLoading = true
             failed = false
             do {
-                bookInfo = try await BookService.shared.fetch(title: bookTitle, refresh: attempt > 0)
+                let result = try await BookService.shared.fetch(title: bookTitle, refresh: attempt > 0)
+                if let result { onWork(result) }
+                guard !Task.isCancelled else { return }
+                bookInfo = result
             } catch {
+                guard !Task.isCancelled else { return }
                 failed = true
             }
             guard !Task.isCancelled else { return }
@@ -283,15 +288,24 @@ struct ExpandedCardBack: View {
                         .padding(.top, 20)
                         .padding(.horizontal, 34)
                 }
-                if info.detailsUnavailable {
-                    Button("Reintentar carga de la sinopsis") { attempt += 1 }
-                        .padding(.horizontal, 34)
-                        .padding(.top, 20)
-                } else if info.description.isEmpty {
-                    Button("Volver a buscar sinopsis") { attempt += 1 }
-                        .foregroundStyle(titleColor)
-                        .padding(.horizontal, 34)
-                        .padding(.top, 20)
+                if info.description.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if failed || info.detailsUnavailable {
+                            Text("No se pudo cargar la sinopsis.")
+                        } else if attempt > 0 {
+                            Text("No encontramos sinopsis para esta obra.")
+                        }
+                        if failed || info.detailsUnavailable || attempt == 0 {
+                            Button(attempt == 0 ? "Volver a buscar sinopsis" : "Reintentar") {
+                                attempt += 1
+                            }
+                            .frame(minHeight: 44)
+                            .foregroundStyle(titleColor)
+                        }
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 34)
+                    .padding(.top, 20)
                 }
             }
             .padding(.bottom, 80)
