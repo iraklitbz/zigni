@@ -11,6 +11,8 @@ struct ContentView: View {
     @State private var fontReady = false
     @State private var titleReady = false
     @State private var draft = Quote(passages: [])
+    @AppStorage(ReadingTheme.preference) private var daytime = false
+    @State private var showingSettings = false
     @State private var showingEditor = false
     @State private var saveFailed = false
     @State private var scrolledID: Quote.ID?
@@ -26,95 +28,50 @@ struct ContentView: View {
 
     // ── Modo edición ──────────────────────────────────────────────────
     @State private var editingIsNew = false
+    @State private var editorCanAdd = false
+    @State private var addRequest = false
 
-    private let bgColor     = Color(red: 0.071, green: 0.059, blue: 0.051)
-    private let accentColor = Color(red: 0.48,  green: 0.384, blue: 0.282)
+    private let bgColor     = ReadingTheme.background
 
     var body: some View {
         // ignoresSafeArea aquí para que geo.size.height = pantalla completa
         GeometryReader { geo in
-            let cardH = geo.size.height * 0.84
+            let layout = LibraryLayout(height: geo.size.height)
             let indexed = store.index.sections.count > 1
             let inset: CGFloat = indexed ? 14 : 0
 
             ZStack {
                 bgColor.ignoresSafeArea()
 
-                // ── Carrusel ──────────────────────────────────────────
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(store.index.cards) { quote in
-                            SwipeableCard(
-                                cardWidth: geo.size.width - inset,
-                                canPage: quote.passageCount > 1,
-                                bookTitle: quote.bookTitle,
-                                isFlipped: flipBinding(for: quote.id),
-                                onFlipComplete: {
-                                    guard flippedCardID == quote.id else { return }
-                                    withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.36, bounce: 0.04)) {
-                                        expandedCardID = quote.id
-                                    }
-                                }
-                            ) {
-                                CardView(
-                                    quote: quote,
-                                    fontReady: fontReady,
-                                    titleReady: titleReady,
-                                    memory: memory?.id == quote.id ? memory?.passage : nil
-                                ) {
-                                    draft = quote
-                                    editingIsNew = false
-                                    showingEditor = true
-                                }
-                                .contextMenu {
-                                    Button(role: .destructive) {
-                                        deleteCard(quote)
-                                    } label: {
-                                        Label("Eliminar libro y sus citas", systemImage: "trash")
-                                    }
-                                }
-                            }
-                            .frame(height: cardH)
-                            .scrollTransition(
-                                .interactive
-                            ) { [reduceMotion] content, phase in
-                                let distance = abs(phase.value)
-                                return content
-                                    .scaleEffect(reduceMotion ? 1 : 1 - 0.07 * distance)
-                                    .opacity(1 - 0.42 * distance)
+                LibraryCarousel(cards: store.index.cards, layout: layout, indexWidth: inset,
+                                currentID: $scrolledID, settingsAvailable: !store.loadFailed,
+                                openSettings: { showingSettings = true }) { quote in
+                    SwipeableCard(
+                        cardWidth: geo.size.width - inset,
+                        canPage: quote.passageCount > 1,
+                        isFlipped: flipBinding(for: quote.id)
+                    ) {
+                        CardView(
+                            quote: quote,
+                            fontReady: fontReady,
+                            titleReady: titleReady,
+                            memory: memory?.id == quote.id ? memory?.passage : nil
+                        ) {
+                            draft = quote
+                            editorCanAdd = true
+                            editingIsNew = false
+                            showingEditor = true
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                deleteCard(quote)
+                            } label: {
+                                Label("Eliminar libro y sus citas", systemImage: "trash")
                             }
                         }
                     }
-                    .scrollTargetLayout()
                 }
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $scrolledID, anchor: .center)
-                .padding(.trailing, inset)
-                .contentMargins(
-                    .vertical,
-                    (geo.size.height - cardH) / 2,
-                    for: .scrollContent
-                )
-                // El ScrollView ocupa toda la pantalla incluidas safe areas
-                .ignoresSafeArea()
-
-                // ── Degradados: capas independientes que cubren la pantalla entera ──
-                // Así no hay corte visual en el notch ni en el home indicator
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [bgColor, bgColor.opacity(0)],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: 130)
-                    Spacer()
-                    LinearGradient(
-                        colors: [bgColor.opacity(0), bgColor],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: 130)
-                }
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+                .allowsHitTesting(flippedCardID == nil)
 
                 if indexed && expandedCardID == nil && flippedCardID == nil {
                     BookIndexView(index: store.index, currentID: $scrolledID)
@@ -127,6 +84,7 @@ struct ContentView: View {
                 if let eid = flippedCardID,
                    let eq  = store.quotes.first(where: { $0.id == eid }) {
                     let expanded = expandedCardID == eid
+                    let last = eid == store.index.cards.last?.id
                     ExpandedCardBack(bookTitle: eq.bookTitle) {
                         withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.42, bounce: 0.06)) {
                             flippedCardID  = nil
@@ -134,13 +92,25 @@ struct ContentView: View {
                         }
                     }
                     .id(eid)
+                    // La ficha se presenta aunque SwiftUI interrumpa el giro de la tarjeta.
+                    // La consulta de ExpandedCardBack corre en paralelo desde el inicio.
+                    .task(id: eid) {
+                        if !reduceMotion {
+                            do { try await Task.sleep(for: .milliseconds(330)) } catch { return }
+                        }
+                        guard !Task.isCancelled, flippedCardID == eid else { return }
+                        withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.36, bounce: 0.04)) {
+                            expandedCardID = eid
+                        }
+                    }
                     .ignoresSafeArea()
                     .mask {
                         let full = expanded || reduceMotion
                         RoundedRectangle(cornerRadius: full ? 0 : 28, style: .continuous)
                             .padding(.leading, full ? 0 : 18)
                             .padding(.trailing, full ? 0 : 18 + inset)
-                            .padding(.vertical, full ? 0 : (geo.size.height - cardH) / 2)
+                            .padding(.top, full ? 0 : (last ? layout.lastTop : layout.edge))
+                            .padding(.bottom, full ? 0 : (last ? layout.footerHeight : layout.edge))
                     }
                     .opacity(expanded ? 1 : 0)
                     .allowsHitTesting(expanded)
@@ -148,33 +118,26 @@ struct ContentView: View {
                     .transition(.opacity)
                     .zIndex(10)
                 }
-
-                // ── Botón "+" ─────────────────────────────────────────
-                if !showingEditor && expandedCardID == nil && !store.loadFailed {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            Button { enterCreateMode() } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 20, weight: .medium))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 48, height: 48)
-                                    .background(accentColor.gradient, in: Circle())
-                                    .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
-                            }
-                            .accessibilityLabel("Nueva cita")
-                            .padding(.bottom, 24)
-                            .padding(.trailing, 32)
-                        }
-                    }
-                    .ignoresSafeArea()
-                    .transition(.opacity.animation(.easeInOut(duration: 0.25)))
-                }
             }
         }
         .ignoresSafeArea()
-        .preferredColorScheme(.dark)
+        .background {
+            FloatingAddButton(
+                daytime: daytime,
+                visible: !showingSettings && flippedCardID == nil && !store.loadFailed && !saveFailed && !cardError
+                    && (!showingEditor || editorCanAdd),
+                action: {
+                    if showingEditor {
+                        guard editorCanAdd else { return }
+                        editorCanAdd = false
+                        addRequest = true
+                    } else {
+                        enterCreateMode()
+                    }
+                }
+            )
+        }
+        .preferredColorScheme(daytime ? .light : .dark)
         .task { fontReady = await CardTypeface.passage.load() }
         .task { titleReady = await CardTypeface.title.load() }
         .overlay {
@@ -190,8 +153,6 @@ struct ContentView: View {
             if launches.isMultiple(of: 3), let found = store.rediscover() {
                 memory = found
                 scrolledID = found.id
-            } else {
-                enterCreateMode()
             }
         }
         .onChange(of: scrolledID) { _, id in
@@ -221,8 +182,15 @@ struct ContentView: View {
         .alert("No se pudo actualizar la biblioteca", isPresented: $cardError) {
             Button("Aceptar", role: .cancel) {}
         }
+        .sheet(isPresented: $showingSettings) {
+            SettingsView(daytime: $daytime)
+                .presentationBackground(ReadingTheme.background)
+                .presentationDragIndicator(.hidden)
+                .presentationCornerRadius(28)
+        }
         .sheet(isPresented: $showingEditor, onDismiss: saveDraft) {
-            EditView(draft: $draft, isNewQuote: editingIsNew)
+            EditView(draft: $draft, isNewQuote: editingIsNew,
+                     canAdd: $editorCanAdd, addRequest: $addRequest)
                 .presentationBackground(bgColor)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.hidden)
@@ -266,11 +234,13 @@ struct ContentView: View {
 
     private func enterCreateMode() {
         draft = Quote(passages: [])
+        editorCanAdd = false
         editingIsNew = true
         showingEditor = true
     }
 
     private func saveDraft() {
+        addRequest = false
         do {
             if let id = try store.commit(draft) {
                 memory = nil

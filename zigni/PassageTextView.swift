@@ -13,14 +13,14 @@ struct PassageTextView: UIViewRepresentable {
         let view = UITextView()
         view.isScrollEnabled = false
         view.backgroundColor = .clear
-        view.tintColor = UIColor(red: 0.79, green: 0.66, blue: 0.49, alpha: 1)
+        view.tintColor = ReadingTheme.bronzeColor
         let system = UIFont.systemFont(ofSize: 19, weight: .light)
         let font = UIFont(descriptor: system.fontDescriptor.withDesign(.serif) ?? system.fontDescriptor, size: 19)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 7
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font, .paragraphStyle: paragraph,
-            .foregroundColor: UIColor(red: 0.918, green: 0.890, blue: 0.847, alpha: 1)
+            .foregroundColor: ReadingTheme.inkColor
         ]
         view.attributedText = NSAttributedString(string: text, attributes: attributes)
         view.typingAttributes = attributes

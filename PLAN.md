@@ -1,6 +1,8 @@
 # Zigni · Estado del proyecto al 22 de diciembre de 2026
 
-## Para retomar mañana
+## Para retomar
+
+**Próxima sesión en `feature/fetchdata`.** Empezar por [Grabados generativos bajo petición](#grabados-generativos-bajo-petición). Probar primero tres diseños manuales en tarjetas reales, sin IA ni servidor.
 
 La sesión del 22 de diciembre parte de `main` tras integrar `feature/pages` en `8d38527`.
 
@@ -14,11 +16,13 @@ La sesión del 22 de diciembre parte de `main` tras integrar `feature/pages` en 
 4. Compartir la cita larga y cancelar. Comprobar que la caja sigue abierta. Tocar el texto, verificar que desaparecen las acciones al editar y que vuelven al ocultar el teclado.
 5. Cerrar la caja tocando fuera. Deslizar una cita y luego varias. Verificar que solo aparece la papelera, que la confirmación indica la cantidad y que cancelar conserva las citas.
 
+Comprobar el + al abrir el listado, arrastrar la hoja a medio cerrar, cancelar y volver a la biblioteca. Debe permanecer fijo. Verificar que se oculta en lectura expandida, edición, selección, arrastre y dorso, y que reaparece al terminar.
+
 ### Regresión de la biblioteca
 
 1. Preparar un libro con tres citas de longitudes distintas. Destacar la segunda. Cerrar el editor y comprobar que la segunda aparece primero, seguida de la primera y la tercera al hojear.
 2. Deslizar la frase a izquierda y derecha. Probar también un gesto corto que se cancele.
-3. Deslizar el título a la izquierda para consultar Open Library. Probar el cambio vertical de libro y el toque para editar.
+3. Alternar una cita de una línea con otra de diez. Comprobar que solo cambia de cita al deslizar en la franja de texto o puntos. Deslizar el espacio vacío y el título a la izquierda para consultar Open Library. Probar el cambio vertical de libro y el toque para editar.
 4. Cambiar de libro, editar el orden y volver a abrir la app. La posición de lectura es temporal. La cita destacada sí se guarda. Tener en cuenta el reencuentro ocasional descrito abajo.
 5. Repetir con «Reducir movimiento». Comprobar que se entiende el cambio de página y que un gesto cancelado no produce vibración de confirmación.
 
@@ -28,22 +32,26 @@ Una tarjeta por libro. La cita elegida ocupa el primer plano. El editor permite 
 
 - Fondo cálido `#120F0D`, tarjeta `#1C1815`, texto crema `#EAE3D8`, dorado apagado y acentos cobre. Esquinas de 28 pt.
 - En la tarjeta, EB Garamond Regular a 28 pt para la cita y DM Sans Medium a 12 pt para el título en mayúsculas, con espaciado de 2,4 pt. La cita admite hasta diez líneas y puede reducirse al 85 %. El texto íntegro está en el editor.
-- La tarjeta ocupa el 84 % de la altura. Asoman las adyacentes, con degradados y cambios progresivos de escala y opacidad. La cabecera conserva una línea fina.
+- La tarjeta ocupa el 84 % de la altura. Asoman las adyacentes, sin degradados en los bordes y con cambios progresivos de escala y opacidad. La cabecera conserva una línea fina.
 
 ## Comportamiento actual
+
+### Apariencia
+
+El pie «Ajustes», con engranaje y texto atenuado, forma parte del carrusel. Forma parte de la última tarjeta y queda visible al llegar a ella sin otro gesto. Con la biblioteca vacía se centra en pantalla. Abre una hoja con cierre mediante X o arrastre. Noche es el tema inicial. Día usa fondo hueso, papel marfil, tinta oscura y bronce. La clave local `daytimeReading` conserva la elección. Comprobar ambos temas tras reiniciar y revisar el teclado, el + flotante, los iconos y la imagen exportada.
 
 ### Biblioteca y tarjetas
 
 | Acción | Resultado |
 | --- | --- |
-| Abrir la app | Normalmente abre el editor de captura. Cada tercer arranque, si hay citas de al menos siete días, muestra una al azar sin modificar la destacada. |
-| Desplazar verticalmente | Centra una tarjeta del carrusel, ordenado por título. Al guardar se vuelve al libro editado. |
+| Abrir la app | Abre la biblioteca sin teclado. El botón + inicia la creación. Cada tercer arranque, si hay citas de al menos siete días, muestra una al azar sin modificar la destacada. |
+| Desplazar verticalmente | Scroll libre con centrado suave si la inercia se dirige hacia un centro cercano (20 % de la altura de la tarjeta). Nunca corrige en sentido contrario. El índice y el guardado usan el identificador del libro para centrarlo. |
 | Tocar o arrastrar por el índice derecho | Salta al primer libro de la inicial disponible más próxima. Incluye Ñ y #. Agrupa tildes y atenúa letras vacías. Aparece si hay varias iniciales. |
 | Tocar una tarjeta | Abre la lista desde el principio, con todas las citas cerradas y sin teclado. |
 | Mantener pulsada la tarjeta | Muestra la papelera. Borrar elimina el libro completo. «Deshacer» recupera la última tarjeta eliminada durante ocho segundos. |
 | Deslizar la frase hacia la izquierda | Avanza una cita. La primera es la destacada o, por defecto, la última del listado. Siguen las demás en orden, sin repetir la primera. |
 | Deslizar la frase hacia la derecha | Vuelve a la cita anterior. |
-| Deslizar a la izquierda sobre el título | Gira al dorso. La consulta comienza al confirmar el gesto. La ficha se cierra con la cruz, deslizando a la derecha o sobrepasando el final del texto. |
+| Deslizar a la izquierda sobre el título o el espacio vacío superior | Gira al dorso. La consulta comienza al confirmar el gesto. La ficha se cierra con la cruz, deslizando a la derecha o sobrepasando el final del texto. |
 
 ### Editor
 
@@ -69,19 +77,22 @@ Rutas relativas a `zigni/`. El proyecto de Xcode sincroniza esta carpeta. El mí
 | Archivo | Responsabilidad |
 | --- | --- |
 | `zigniApp.swift`, `ContentView.swift` | Arranque, carrusel, presentación del editor, selección de tarjeta, reencuentro, eliminación y recuperación. |
+| `ReadingTheme.swift` | Paleta compartida de SwiftUI y UIKit y hoja de ajustes. |
+| `LibraryCarousel.swift`, `LibraryLayout.swift` | Scroll vertical libre con el pie integrado en la última tarjeta. Solo los libros forman parte del índice. |
 | `CardView.swift` | Composición, orden de lectura y paginación horizontal. |
-| `SwipeableCard.swift` | Giro 3D del libro, detección de cabecera, espera, errores y ficha expandida. |
+| `SwipeableCard.swift` | Giro 3D del libro, detección de la zona de giro, espera, errores y ficha expandida. |
 | `CardTypeface.swift` | Busca la fuente registrada, incluida o guardada en Application Support. Si falta, la descarga de Google Fonts en GitHub. Hay fuentes del sistema de reserva. |
 | `BookIndex.swift`, `BookIndexView.swift` | Orden alfabético español, iniciales, navegación táctil y accesibilidad. |
 | `PassageRow.swift` | Fila, expansión, selección horizontal y acciones de lectura en `PassageReadingActions`. |
 | `PassageReadingLayout.swift` | Cálculo del desplazamiento de apertura, independiente de UIKit. |
 | `PassageTextView.swift` | UITextView nativo sin desplazamiento interno. Mide el texto y comunica foco y cambios al editor. |
-| `ZigniIconButton.swift` | Botones de cabecera y cierre del dorso. |
+| `ZigniIconButton.swift` | Botones de cabecera y cierre del dorso. Una ventana sin foco por escena mantiene un solo `ZigniAddButton` sobre la biblioteca y la hoja de citas. Solo recibe toques en los 54 pt del botón. La biblioteca abre un borrador y el listado consume una solicitud de nueva cita. |
 | `EditView.swift` | Editor único, foco, teclado, captura, selección y acciones. Se retiró el editor alternativo EditableCardView. |
 | `PassageDragGesture.swift`, `PassageReorder.swift` | Reconocedores de gestos, cálculo de destino, desplazamientos y velocidad en los bordes. |
 | `QuoteShareView.swift` | Vista previa, composición de imagen y menú nativo para compartir. |
 | `Quote.swift`, `QuotesStore.swift` | Modelo, migración, persistencia, agrupación por título e índice. |
-| `BookService.swift` | Búsqueda en Open Library, consulta de obra, caché en memoria y control de peticiones simultáneas. |
+| `BookService.swift` | Búsqueda en Open Library, consulta de obra, limpieza de sinopsis y agrupación de peticiones simultáneas. |
+| `BookCache.swift` | Caché local de fichas y portadas en disco, aislada de las citas. |
 
 ### Detalles del editor que conviene conservar
 
@@ -93,13 +104,20 @@ Rutas relativas a `zigni/`. El proyecto de Xcode sincroniza esta carpeta. El mí
 
 ### Desplazamiento entre citas
 
-CardView usa ScrollView horizontal con paginación nativa. El título queda fijo. SwipeableCard mide la altura de la cabecera para separar el gesto de Open Library del desplazamiento de citas. Con una sola cita se puede girar desde cualquier zona. Con varias citas aparecen hasta cinco puntos dorados bajo la frase. En `CardView.swift`, `PassageIndicator` usa puntos de 4 pt y una píldora de 16 pt que se estira al deslizar. Cuando hay una única cita se oculta el indicador. Los extremos pequeños indican más citas y el conjunto se atenúa a los tres segundos.
+CardView usa ScrollView horizontal con paginación nativa. El título queda fijo. CardView mide cada cita antes de extenderla al alto de la tarjeta. Solo la franja de la cita visible, con sus márgenes y puntos, recibe la paginación. El espacio vacío superior permite girar la tarjeta hacia Open Library. SwipeableCard decide según el punto inicial del gesto. Con una sola cita se puede girar desde cualquier zona. Con varias citas aparecen hasta cinco puntos dorados bajo la frase. En `CardView.swift`, `PassageIndicator` usa puntos de 4 pt y una píldora de 16 pt que se estira al deslizar. Cuando hay una única cita se oculta el indicador. Los extremos pequeños indican más citas y el conjunto se atenúa a los tres segundos.
+
+### Giro y carga de la ficha
+
+Al confirmar el giro, se ocultan el índice y el botón +. La consulta comienza de inmediato. La ficha se expande a los 330 ms sin depender del final de la animación 3D. Con «Reducir movimiento» se omite la espera. El reverso del giro es liso para evitar que reaparezca el indicador al volver. Solo la ficha en carga muestra el título y los cuatro lomos animados. La portada sustituye una silueta de libro con un fundido de 360 ms sin desplazar el texto. Comprobar con red lenta que la cruz aparece tras un solo giro y permite cerrar durante la carga. Verificar también caché, reintento y giro cancelado.
 
 ### Datos e integraciones
 
 - `Quote` representa un libro y contiene varios `Passage` con UUID y fecha. `featuredPassageID` guarda la selección de portada. Se admite el formato antiguo con un campo `text`.
 - El archivo local es `Documents/zigni_quotes.json`. La escritura es atómica. Un archivo ausente carga ejemplos, una lista vacía se respeta y un archivo ilegible bloquea la escritura. Evitar reinstalar la app para depurar si contiene citas reales.
 - Al crear, los títulos iguales tras recortar espacios y comparar sin distinguir mayúsculas se agrupan. Las citas sin título quedan separadas. Renombrar una tarjeta existente no fusiona libros. Los homónimos siguen siendo un caso pendiente.
+- El dorso usa el título local, autoría, sinopsis y portada mediana. Se conserva el primer bloque no vacío entre líneas de guiones y se interpreta el Markdown en línea. El primer bloque puede estar en otro idioma.
+- La primera consulta requiere búsqueda y ficha de obra, más la imagen si existe. La búsqueda compara también títulos de ediciones y usa el número de ediciones para distinguir duplicados del mismo autor. Si falta texto se consulta como máximo otro registro del mismo autor y título o una edición de la obra. «Volver a buscar sinopsis» omite la caché. Las fichas antiguas sin texto se revisan al abrirlas. Si sigue faltando, se reintenta tras 24 horas. La caché de `Library/Caches/ZigniBooks-v1` guarda la ficha por título normalizado y la portada por URL. Se reutilizan 30 días. Si la actualización falla, se intenta recuperar la copia anterior. Una búsqueda sin coincidencias o una portada con HTTP 404 sin copia previa se recuerdan 24 horas. Los fallos de red no se guardan como resultados negativos.
+- Límite local de 50 MiB de datos. Se descartan los archivos más antiguos. iOS puede liberar la caché. Los dispositivos no la comparten. Antes de contratar infraestructura, medir volumen y revisar las [pautas de Open Library](https://openlibrary.org/developers/api).
 - Open Library busca por título con preferencia por español. Usa la obra para obtener la descripción y una portada alternativa. Distingue ausencia de resultados, error de red y falta de sinopsis. La selección automática puede equivocarse con títulos ambiguos.
 
 ## Verificación
@@ -107,7 +125,7 @@ CardView usa ScrollView horizontal con paginación nativa. El título queda fijo
 Desde la carpeta de este documento, en macOS con Xcode instalado, ejecutar las dos líneas en orden.
 
 ```sh
-swiftc zigni/{Quote,QuotesStore,BookService,PassageReorder,PassageReadingLayout,BookIndex}.swift Tests/CoreChecks.swift -o /tmp/zigniChecks
+swiftc zigni/{Quote,QuotesStore,BookService,BookCache,PassageReorder,PassageReadingLayout,LibraryLayout,BookIndex}.swift Tests/CoreChecks.swift -o /tmp/zigniChecks
 /tmp/zigniChecks
 ```
 
@@ -127,6 +145,46 @@ En la grabación original de Zigni, desde el segundo 6, la cita salta al final y
 - [ ] Compartir imagen y texto, incluida una cita demasiado larga para la imagen.
 - [ ] Descarga inicial de ambas fuentes y reapertura sin red. Valorar incluir los archivos y sus licencias en la app.
 - [ ] Open Library con títulos españoles, homónimos, conexión lenta, sin cobertura y reintento.
+
+## Grabados generativos bajo petición
+
+**Estado** — Propuesta acordada, pendiente de prototipo. Las tarjetas siguen limpias por defecto. El objetivo es que cada libro tenga una identidad visual propia dentro de la misma colección editorial, con la cita como protagonista.
+
+### Primera sesión de diseño
+
+1. Preparar tres ejemplos manuales en las vistas previas de `CardView.swift`. Usar *El principito* para órbitas y estrellas, *Siddhartha* para ondas de río y *1984* para geometría lineal. Como cuarto ejemplo opcional, formas botánicas entrelazadas para *Cien años de soledad*.
+2. Dibujar con `Canvas` y `Path` de SwiftUI. Probar trazos finos al 4–7 % de opacidad, dorados en Noche y sepia en Día. Usar la paleta de `ReadingTheme.swift`. Comparar con y sin una textura de papel muy tenue.
+3. Situar el grabado entre el título y la cita. Desvanecerlo antes del texto. Si queda poco espacio, reducirlo u ocultarlo. Mantener el dibujo estable al hojear las citas del mismo libro. La capa decorativa debe ignorar los toques y VoiceOver.
+4. Comparar en el iPhone con la tarjeta actual, con citas de una y diez líneas y en ambos temas. Verificar legibilidad, fluidez, giro al dorso y deslizamiento entre citas. Elegir los diseños antes de ampliar la colección, con unas doce familias como posibilidad futura.
+
+### Interacción prevista
+
+Mantener pulsada la tarjeta y elegir «Ilustrar libro» junto al icono de destellos. Revelar el grabado trazando sus líneas una vez. En reposo queda quieto. Probar un movimiento mínimo al desplazar la biblioteca y respetar «Reducir movimiento». Ofrecer «Quitar ilustración» en el mismo menú. La preferencia pertenece al usuario y al libro. Ninguna consulta de IA se dispara al arrancar, hacer scroll o pasar de cita.
+
+### Cómo elegir y conservar el dibujo
+
+La app dibuja el grabado. El clasificador solo elige parámetros entre motivos disponibles. Ejemplo orientativo para *El principito*:
+
+```json
+{
+  "version": 1,
+  "pattern": "celestial",
+  "elements": ["planet", "stars", "rose"],
+  "composition": "orbital",
+  "density": 0.35,
+  "rotation": 12,
+  "seed": 1943
+}
+```
+
+- Generar la semilla de forma estable en la app y guardar la receta versionada para reproducir el mismo dibujo sin conexión. Validar los motivos, la densidad y el giro antes de dibujar.
+- Tras validar los diseños, probar [Apple Foundation Models](https://developer.apple.com/documentation/foundationmodels) en dispositivos compatibles. Usar título, autor y sinopsis disponible. Si falta información o el modelo local no está disponible, ofrecer un patrón abstracto determinista o elección manual.
+- Si hace falta ampliar la compatibilidad, valorar una API externa detrás de un servidor que proteja la clave y limite peticiones. Consultar primero la caché compartida por identificador de obra y versión del diseño. Si falta el identificador, usar título y autor normalizados para reducir confusiones entre homónimos. Reutilizar la receta entre usuarios sin compartir sus citas ni sus preferencias.
+- Más adelante, probar el mismo grabado en las imágenes de `QuoteShareView.swift`.
+
+### Presupuesto orientativo
+
+El prototipo manual y la clasificación en el dispositivo no requieren contratar una API. Para la alternativa remota se estimaron 1.000 tokens de entrada y 200 de salida por clasificación, a 0,10 USD y 0,50 USD por millón respectivamente. Esto equivale a 0,0002 USD por consulta, 0,20 USD por 1.000 libros únicos o 2 USD por 10.000 si cada libro se clasifica una sola vez. No incluye infraestructura, reintentos ni impuestos. Revisar [modelo y tarifas](https://developers.openai.com/api/docs/models/gpt-6-luna) antes de contratar.
 
 ## Ideas sin priorizar
 

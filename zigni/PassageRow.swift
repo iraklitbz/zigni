@@ -28,26 +28,26 @@ struct PassageRow: View {
         reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.26, bounce: 0.08)
     }
 
-    private let bgColor     = Color(red: 0.071, green: 0.059, blue: 0.051)
-    private let titleColor  = Color(red: 0.79,  green: 0.66, blue: 0.49)
-    private let quoteColor  = Color(red: 0.918, green: 0.890, blue: 0.847)
-    private let accentColor = Color(red: 0.48,  green: 0.384, blue: 0.282)
+    private let bgColor     = ReadingTheme.background
+    private let titleColor  = ReadingTheme.bronze
+    private let quoteColor  = ReadingTheme.ink
+    private let accentColor = ReadingTheme.accent
 
     var body: some View {
         ZStack(alignment: .leading) {
-            if isDragging { titleColor.transition(.identity) }
+            if isDragging { ReadingTheme.swipe.transition(.identity) }
 
             // Interior deslizante
             ZStack(alignment: .leading) {
                 bgColor
 
                 RoundedRectangle(cornerRadius: active ? 18 : 12, style: .continuous)
-                    .fill(Color(red: 0.165, green: 0.143, blue: 0.123))
+                    .fill(ReadingTheme.expanded)
                     .opacity(active ? 1 : 0)
 
                 // Tinte sutil de selección
                 if isSelected {
-                    accentColor.opacity(0.07)
+                    accentColor.saturation(1.12).opacity(0.13)
                 }
 
                 if isReordering {
@@ -147,7 +147,7 @@ struct PassageReadingActions: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = false
     @State private var copyID: UUID?
-    private let gold = Color(red: 0.79, green: 0.66, blue: 0.49)
+    private let gold = ReadingTheme.bronze
 
     var body: some View {
         HStack(spacing: 2) {
