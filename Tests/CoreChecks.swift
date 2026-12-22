@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// swiftc zigni/{Quote,QuotesStore,BookService,PassageReorder,BookIndex}.swift Tests/CoreChecks.swift -o /tmp/zigniChecks && /tmp/zigniChecks
+// swiftc zigni/{Quote,QuotesStore,BookService,PassageReorder,PassageReadingLayout,BookIndex}.swift Tests/CoreChecks.swift -o /tmp/zigniChecks && /tmp/zigniChecks
 private final class LibraryStub: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -30,6 +30,12 @@ private final class LibraryStub: URLProtocol {
 struct CoreChecks {
     @MainActor static func main() async throws {
         checkReorder()
+        let offset = PassageReadingLayout.offset
+        precondition(offset(164, 150, 600, 0) == 0)     // Cabe sin desplazar.
+        precondition(offset(404, 220, 600, 0) == 48)    // Solo el exceso.
+        precondition(offset(244, 950, 600, 0) == 240)   // Texto largo.
+        precondition(offset(484, 120, 600, 320) == 320) // Lista desplazada.
+        precondition(offset(244, 120, 600, 320) == 240) // Inicio recortado.
         checkBookIndex()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -115,6 +121,14 @@ struct CoreChecks {
         precondition(drag.destination(frames: frames, scroll: 50) == 2)
         drag.fingerY = 280
         drag.target = drag.destination(frames: frames, scroll: 50)
+        var landing = drag
+        landing.settle(frames: frames, cancelled: false)
+        precondition(landing.offset(index: 1, scroll: 200, stride: 240.5) == 191)
+        landing.target = 0
+        landing.settle(frames: frames, cancelled: false)
+        precondition(landing.offset(index: 1, scroll: 50, stride: 240.5) == -80.5)
+        landing.settle(frames: frames, cancelled: true)
+        precondition(landing.target == landing.source && landing.landingOffset == 0)
         precondition(drag.target == 3 && drag.scrollSpeed(height: 260) == 540)
         precondition(drag.offset(index: 0, scroll: 50, stride: 240.5) == 0)
         precondition(drag.offset(index: 2, scroll: 50, stride: 240.5) == -240.5)

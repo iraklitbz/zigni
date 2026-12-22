@@ -11,6 +11,7 @@ struct CardView: View {
     var fontReady = false
     var titleReady = false
     var memory: Passage? = nil
+    var onOpen: () -> Void = {}
     @State private var revealed = false
 
     // Paleta
@@ -118,6 +119,9 @@ struct CardView: View {
                 .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
+        .onTapGesture {
+            onOpen()
+        }
         .onScrollVisibilityChange(threshold: 0.65) { centered = $0 }
         .padding(.horizontal, 18)
     }

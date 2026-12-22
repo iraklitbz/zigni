@@ -56,19 +56,23 @@ struct ContentView: View {
                                     }
                                 }
                             ) {
-                                CardView(quote: quote, fontReady: fontReady, titleReady: titleReady, memory: memory?.id == quote.id ? memory?.passage : nil)
-                                    .contextMenu {
-                                        Button(role: .destructive) {
-                                            deleteCard(quote)
-                                        } label: {
-                                            Label("Eliminar libro y sus citas", systemImage: "trash")
-                                        }
+                                CardView(
+                                    quote: quote,
+                                    fontReady: fontReady,
+                                    titleReady: titleReady,
+                                    memory: memory?.id == quote.id ? memory?.passage : nil
+                                ) {
+                                    draft = quote
+                                    editingIsNew = false
+                                    showingEditor = true
+                                }
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        deleteCard(quote)
+                                    } label: {
+                                        Label("Eliminar libro y sus citas", systemImage: "trash")
                                     }
-                                    .onTapGesture {
-                                        draft = quote
-                                        editingIsNew = false
-                                        showingEditor = true
-                                    }
+                                }
                             }
                             .frame(height: cardH)
                             .scrollTransition(

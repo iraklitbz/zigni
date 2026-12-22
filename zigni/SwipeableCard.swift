@@ -186,11 +186,7 @@ struct ExpandedCardBack: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            Button(action: onDismiss) {
-                Image(systemName: "xmark").frame(width: 44, height: 44)
-                    .background(.thinMaterial, in: Circle())
-            }
-            .accessibilityLabel("Cerrar")
+            ZigniIconButton(symbol: "xmark", label: "Cerrar ficha", action: onDismiss)
             .padding(.top, 60)
             .padding(.trailing, 20)
         }

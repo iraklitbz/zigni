@@ -19,7 +19,12 @@ struct EditView: View {
 
     @Binding var draft: Quote
     @FocusState private var titleFocused: Bool
-    @FocusState private var focusedPassageID: UUID?
+    @State private var expandedID: UUID?
+    @State private var openingHeight: CGFloat?
+    @State private var readingTarget: PassageReadingTarget?
+    @State private var autofocusID: UUID?
+    @State private var started = false
+    private var focusedPassageID: UUID? { activeEditor == nil ? nil : expandedID }
     let isNewQuote: Bool
 
     // Paleta
@@ -37,6 +42,8 @@ struct EditView: View {
     // ── Escáner de cámara ─────────────────────────────────────────────
     @State private var scanUnavailable = false
     @State private var activeEditor: UITextView?
+    @State private var editorFrame: CGRect = .zero
+    @State private var manualScroll = false
 
     // ── Debug ──────────────────────────────────────────────────────────
     #if DEBUG && GESTURE_DIAGNOSTICS
@@ -53,18 +60,17 @@ struct EditView: View {
     }
     #endif
 
-    // ── Geometría ─────────────────────────────────────────────────────
-    @State private var screenWidth: CGFloat = 390
 
     // ── Modo selección (multi) ─────────────────────────────────────────
     @State private var selectedPassageIDs: Set<UUID> = []
-    @State private var dragOffset: [UUID: CGFloat] = [:]
     @State private var share: SharedQuote?
     @State private var showDeleteConfirm = false
 
     // ── Reordenación ──────────────────────────────────────────────────
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var sorting = false
+    @State private var pickup = UIImpactFeedbackGenerator(style: .medium)
+    @State private var landing = UIImpactFeedbackGenerator(style: .soft)
+    @State private var crossing = UISelectionFeedbackGenerator()
     @State private var drag: PassageReorder?
     @State private var passageFrames: [UUID: CGRect] = [:]
     @State private var position = ScrollPosition(edge: .top)
@@ -72,27 +78,76 @@ struct EditView: View {
     @State private var viewportHeight: CGFloat = 0
     @State private var maxScroll: CGFloat = 0
 
+    init(draft: Binding<Quote>, isNewQuote: Bool) {
+        _draft = draft
+        self.isNewQuote = isNewQuote
+    }
+
     private var reorderAnimation: Animation {
         reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.26, bounce: 0.08)
     }
 
+    private var passageActionsBlocked: Bool {
+        expandedID != nil || titleFocused || keyboardVisible
+    }
+
     private var focusedPassageIsEmpty: Bool {
-        guard let id = focusedPassageID else { return true }
+        guard let id = focusedPassageID, id == expandedID else { return false }
         return draft.passages.first(where: { $0.id == id })?
             .text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
     }
 
-    private func dismissEditing() {
-        if sorting {
-            guard drag == nil else { return }
-            withAnimation(reorderAnimation) { sorting = false }
+    private var openingMotion: Animation? {
+        reduceMotion ? nil : .timingCurve(0.20, 0.84, 0.25, 1, duration: 0.36)
+    }
+
+    private func expandPassage(_ id: UUID, target: PassageReadingTarget?) {
+        readingTarget = target
+        withAnimation(openingMotion) { expandedID = id }
+    }
+
+    // Usar la altura desplegada una sola vez. No seguir el texto al editar.
+    private func alignReadingStart(_ id: UUID, height: CGFloat) async {
+        guard let frame = passageFrames[id], viewportHeight > 0 else { return }
+        guard let target = readingTarget, let list = target.scroll else {
+            let y = PassageReadingLayout.offset(top: scrollY + frame.minY, height: height,
+                                                viewport: viewportHeight, current: scrollY)
+            if abs(y - scrollY) > 0.5 {
+                withAnimation(openingMotion) { position.scrollTo(y: y) }
+            }
             return
         }
-        focusedPassageID = nil
-        UIApplication.shared.sendAction(
-            #selector(UIResponder.resignFirstResponder),
-            to: nil, from: nil, for: nil
-        )
+        let inset = list.adjustedContentInset
+        let current = list.contentOffset.y + inset.top
+        let viewport = list.bounds.height - inset.top - inset.bottom
+        let destination = PassageReadingLayout.offset(top: target.y, height: height,
+                                                      viewport: viewport, current: current)
+        guard abs(destination - current) > 0.5 else { return }
+        // Esperar solo si UIKit todavía conserva la altura de la lista cerrada.
+        for _ in 0..<40 {
+            guard !Task.isCancelled, expandedID == id, activeEditor == nil,
+                  !list.isDragging, list.window != nil else { return }
+            if list.contentSize.height - viewport + 0.5 >= destination {
+                let point = CGPoint(x: list.contentOffset.x, y: destination - inset.top)
+                list.setContentOffset(point, animated: !reduceMotion)
+                return
+            }
+            do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+        }
+    }
+
+    private func dismissEditing() {
+        guard drag == nil else { return }
+        openingHeight = nil
+        readingTarget = nil
+        hideKeyboard()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { expandedID = nil }
+    }
+
+    private func hideKeyboard() {
+        autofocusID = nil
+        titleFocused = false
+        activeEditor?.resignFirstResponder()
     }
 
     var body: some View {
@@ -101,90 +156,34 @@ struct EditView: View {
 
             VStack(alignment: .leading, spacing: 0) {
 
-                // ── Barra superior ────────────────────────────────────
                 HStack {
-                    // Cámara — solo cuando hay un pasaje enfocado y está vacío
-                    if selectedPassageIDs.isEmpty && UIImagePickerController.isSourceTypeAvailable(.camera)
-                        && focusedPassageID != nil && focusedPassageIsEmpty {
-                        Button(action: scanPassage) {
-                            Image(systemName: "text.viewfinder")
-                                .font(.system(size: 15, weight: .light))
-                                .foregroundStyle(titleColor)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .background(Capsule().fill(titleColor.opacity(0.10)))
+                    if !passageActionsBlocked && selectedPassageIDs.isEmpty {
+                        ZigniIconButton(symbol: "chevron.down", label: "Guardar y cerrar libro") {
+                            removeEmptyPassages()
+                            dismiss()
                         }
-                        .accessibilityLabel("Escanear texto de la página")
-                        .padding(.leading, 34)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                    } else {
-                        Spacer().frame(width: 34)
+                    } else if focusedPassageIsEmpty && UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        ZigniIconButton(symbol: "text.viewfinder", label: "Escanear texto", action: scanPassage)
                     }
 
                     Spacer()
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                        .onTapGesture { dismissEditing() }
 
                     if !selectedPassageIDs.isEmpty {
-                        // Modo selección → ok
-                        Button {
-                            withAnimation(.spring(duration: 0.3)) {
-                                selectedPassageIDs.removeAll()
-                                showDeleteConfirm = false
-                            }
-                        } label: {
-                            Text("ok")
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                .tracking(2)
-                                .foregroundStyle(bgColor)
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 7)
-                                .background(Capsule().fill(titleColor))
+                        ZigniIconButton(symbol: "checkmark", label: "Terminar selección") {
+                            selectedPassageIDs.removeAll()
+                            showDeleteConfirm = false
                         }
-                        .padding(.trailing, 34)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                    } else if keyboardVisible {
-                        // Teclado visible → bajar teclado
-                        Button {
-                            UIApplication.shared.sendAction(
-                                #selector(UIResponder.resignFirstResponder),
-                                to: nil, from: nil, for: nil
-                            )
-                        } label: {
-                            Image(systemName: "keyboard.chevron.compact.down")
-                                .font(.system(size: 15, weight: .light))
-                                .foregroundStyle(bgColor)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .background(Capsule().fill(titleColor))
-                        }
-                        .padding(.trailing, 34)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                    } else {
-                        // Reposo → listo
-                        Button {
-                            if sorting {
-                                dismissEditing()
-                            } else {
-                                removeEmptyPassages()
-                                dismiss()
-                            }
-                        } label: {
-                            Text(sorting ? "hecho" : "listo")
-                                .font(.system(size: 12, weight: .regular, design: .monospaced))
-                                .tracking(2)
-                                .foregroundStyle(titleColor)
-                                .padding(.vertical, 10)
-                                .padding(.horizontal, 16)
-                        }
-                        .padding(.trailing, 18)
-                        .transition(.opacity)
+                    } else if activeEditor != nil || titleFocused || keyboardVisible {
+                        ZigniIconButton(symbol: "keyboard.chevron.compact.down", label: "Ocultar teclado", action: hideKeyboard)
                     }
                 }
-                .frame(height: 36)
-                .padding(.top, 58)
-                .contentShape(Rectangle())
-                .onTapGesture { dismissEditing() }
-                .animation(.spring(duration: 0.3), value: selectedPassageIDs.isEmpty)
-                .animation(.spring(duration: 0.3), value: keyboardVisible)
+                .disabled(drag != nil)
+                .frame(height: 52)
+                .padding(.horizontal, 22)
+                .padding(.top, 24)
 
                 Color.clear
                     .frame(height: 18)
@@ -199,9 +198,9 @@ struct EditView: View {
                     .foregroundStyle(titleColor)
                     .tint(titleColor)
                     .focused($titleFocused)
-                    .disabled(sorting || !selectedPassageIDs.isEmpty)
+                    .disabled(drag != nil || !selectedPassageIDs.isEmpty)
                     .overlay {
-                        if sorting { Color.clear.contentShape(Rectangle()).onTapGesture { dismissEditing() } }
+                        if drag != nil || expandedID != nil { Color.clear.contentShape(Rectangle()).onTapGesture { dismissEditing() } }
                     }
                     .padding(.top, 28)
                     .padding(.horizontal, 34)
@@ -215,16 +214,20 @@ struct EditView: View {
                 // ── Pasajes ───────────────────────────────────────────
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
+                        let nextToExpanded = expandedID.flatMap { id in
+                            draft.passages.drop(while: { $0.id != id }).dropFirst().first?.id
+                        }
                         ForEach($draft.passages) { $passage in
-                            let first = passage.id == draft.passages.first?.id
                             passageRow(passage: passage, text: $passage.text)
-                                .padding(.top, first ? 0 : 0.5)
                                 .overlay(alignment: .top) {
-                                    if !first {
+                                    if passage.id != draft.passages.first?.id {
+                                        let hidden = passage.id == expandedID || passage.id == nextToExpanded || drag != nil
                                         Rectangle()
-                                            .fill(titleColor.opacity(0.12))
+                                            .fill(titleColor.opacity(0.26))
                                             .frame(height: 0.5)
                                             .padding(.horizontal, 34)
+                                            .opacity(hidden ? 0 : 1)
+                                            .animation(.easeOut(duration: 0.18), value: hidden)
                                             .allowsHitTesting(false)
                                     }
                                 }
@@ -252,22 +255,32 @@ struct EditView: View {
                     maxScroll = max(0, geo.contentSize.height - geo.containerSize.height)
                     scrollY = geo.contentOffset.y
                     updateDestination()
-                    if shrank, let id = focusedPassageID { revealPassage(id) }
+                    if shrank, let id = focusedPassageID {
+                        if let frame = passageFrames[id], frame.height > viewportHeight {
+                            revealCaret()
+                        } else {
+                            revealPassage(id)
+                        }
+                    }
+                }
+                .task(id: openingHeight) {
+                    if let id = expandedID, let height = openingHeight {
+                        await alignReadingStart(id, height: height)
+                    }
                 }
                 .task(id: drag?.id) { await autoScroll() }
                 .coordinateSpace(name: "passageScroll")
-                .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.never)
+                .onScrollPhaseChange { _, phase in
+                    manualScroll = phase == .tracking || phase == .interacting || phase == .decelerating
+                }
                 .scrollBounceBehavior(.basedOnSize)
                 .onPreferenceChange(PassageFrameKey.self) { frames in
-                    let previous = passageFrames
                     passageFrames = frames
                     if let id = pendingFocus, frames[id] != nil {
                         pendingFocus = nil
-                        focusedPassageID = id
-                    } else if let id = focusedPassageID, let frame = frames[id],
-                              let old = previous[id], frame.height > old.height + 0.5,
-                              frame.maxY > viewportHeight {
-                        position.scrollTo(id: id, anchor: .bottom)
+                        autofocusID = id
+                        expandedID = id
                     }
                 }
 
@@ -277,7 +290,7 @@ struct EditView: View {
             }
 
             // ── Botón añadir pasaje ───────────────────────────────────
-            if selectedPassageIDs.isEmpty && !sorting && !keyboardVisible {
+            if selectedPassageIDs.isEmpty && drag == nil && !passageActionsBlocked {
                 VStack {
                     Spacer()
                     HStack {
@@ -398,33 +411,28 @@ struct EditView: View {
             #endif
         }
         .animation(.spring(duration: 0.35), value: selectedPassageIDs.isEmpty)
-        .interactiveDismissDisabled(sorting)
+        .interactiveDismissDisabled(drag != nil || passageActionsBlocked)
         .sheet(item: $share) { QuoteShareView(item: $0) }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { screenWidth = $0 }
         .alert("Escáner de texto no disponible", isPresented: $scanUnavailable) {
             Button("Aceptar", role: .cancel) {}
         } message: {
             Text("Comprueba que Texto en vivo esté activado en Ajustes › General › Idioma y región.")
         }
-        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { event in
-            activeEditor = event.object as? UITextView
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidEndEditingNotification)) { event in
-            if activeEditor === event.object as? UITextView { activeEditor = nil }
-        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
-            if isNewQuote { checkClipboard() }
+            if isNewQuote && focusedPassageIsEmpty { checkClipboard() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             keyboardVisible = false
             withAnimation(.spring(duration: 0.3)) { clipboardText = nil }
         }
         .onAppear {
+            guard !started else { return }
+            started = true
             if isNewQuote && selectedPassageIDs.isEmpty {
                 if draft.passages.isEmpty { draft.passages.append(Passage()) }
                 if let id = draft.passages.first?.id {
-                    if passageFrames[id] != nil { focusedPassageID = id }
+                    if passageFrames[id] != nil { autofocusID = id; expandedID = id }
                     else { pendingFocus = id }
                 }
             }
@@ -432,168 +440,95 @@ struct EditView: View {
     }
 
     private func revealPassage(_ id: UUID) {
-        guard let frame = passageFrames[id], viewportHeight > 0 else { return }
+        guard !manualScroll, let frame = passageFrames[id], viewportHeight > 0 else { return }
+        // El segundo toque respeta el párrafo elegido para editar.
+        guard frame.height <= viewportHeight else { return }
         guard frame.minY < 0 || frame.maxY > viewportHeight else { return }
-        position.scrollTo(id: id, anchor: frame.height > viewportHeight ? .top : .center)
+        position.scrollTo(id: id, anchor: .center)
+    }
+
+    private func revealCaret() {
+        guard !manualScroll, viewportHeight > 0, !editorFrame.isEmpty,
+              let editor = activeEditor, editor.isFirstResponder,
+              let range = editor.selectedTextRange, range.isEmpty else { return }
+        let caret = editor.caretRect(for: range.end)
+            .offsetBy(dx: 0, dy: editorFrame.minY - editor.bounds.minY)
+        let margin: CGFloat = 16
+        if caret.maxY > viewportHeight - margin {
+            position.scrollTo(y: max(0, scrollY + caret.maxY - viewportHeight + margin))
+        } else if caret.minY < margin {
+            position.scrollTo(y: max(0, scrollY + caret.minY - margin))
+        }
+    }
+
+    private func rowMode(for id: UUID) -> PassageRow.Mode {
+        if expandedID == id { return .expanded }
+        if passageActionsBlocked { return .outside }
+        if drag != nil { return .dragging }
+        return selectedPassageIDs.isEmpty ? .reading : .selecting
     }
 
     // MARK: - Passage Row
 
     @ViewBuilder
     private func passageRow(passage: Passage, text: Binding<String>) -> some View {
-        let isSelected   = selectedPassageIDs.contains(passage.id)
-        let isReordering = drag?.id == passage.id
-        let xOffset      = dragOffset[passage.id] ?? 0
-        let isDragging   = xOffset != 0
-        let threshold    = screenWidth * 0.20
-
-        ZStack(alignment: .leading) {
-            if isDragging { titleColor.transition(.identity) }
-
-            // Interior deslizante
-            ZStack(alignment: .leading) {
-                // Mismo color que pantalla → invisible en reposo
-                bgColor
-
-                // Tinte sutil de selección
-                if isSelected {
-                    accentColor.opacity(0.07)
+        let isSelected = selectedPassageIDs.contains(passage.id)
+        let isReordering = drag?.id == passage.id && drag?.landingOffset == nil
+        PassageRow(
+            text: text,
+            mode: rowMode(for: passage.id),
+            isSelected: isSelected,
+            isReordering: isReordering,
+            canReorder: draft.passages.count > 1 && (drag == nil || isReordering),
+            onDrag: { state, y in handleDrag(state, y: y, id: passage.id) },
+            autofocus: autofocusID == passage.id,
+            onTap: { target in
+                if passageActionsBlocked { dismissEditing() }
+                else { expandPassage(passage.id, target: target) }
+            },
+            onSelect: {
+                haptic(.soft)
+                if !isSelected { removeEmptyPassages(except: passage.id) }
+                withAnimation(reorderAnimation) {
+                    if isSelected { selectedPassageIDs.remove(passage.id) }
+                    else { selectedPassageIDs.insert(passage.id) }
+                    showDeleteConfirm = false
                 }
-
-                // Tinte reordenación — color del botón ok
-                if isReordering {
-                    titleColor.opacity(0.12)
-                }
-
-                // Radio button + texto en HStack
-                // El radio button siempre ocupa su espacio (no hay reflow al seleccionar)
-                HStack(alignment: .center, spacing: 20) {
-                    let isFocused = focusedPassageID == passage.id
-
-                    ZStack(alignment: .leading) {
-                        // TextEditor siempre en el árbol para que el focus funcione.
-                        TextEditor(text: text)
-                            .scrollDisabled(true)
-                            .font(.system(size: 19, weight: .light, design: .serif))
-                            .foregroundStyle(quoteColor)
-                            .tint(titleColor)
-                            .lineSpacing(7)
-                            .scrollContentBackground(.hidden)
-                            .background(Color.clear)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .focused($focusedPassageID, equals: passage.id)
-                            .opacity(isFocused && !isDragging && !isReordering ? 1 : 0.01)
-                            .allowsHitTesting(isFocused && !isDragging && !isReordering)
-
-                        if !isFocused || isDragging || isReordering {
-                            // Modo lectura / drag / reorder: Text visible encima
-                            Text(passage.text.isEmpty ? " " : passage.text)
-                                .font(.system(size: 19, weight: .light, design: .serif))
-                                .foregroundStyle(quoteColor)
-                                .lineSpacing(7)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.vertical, 8)
-                                .padding(.horizontal, 5)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-
-                    // Radio button: visible solo cuando seleccionado
-                    ZStack {
-                        Circle()
-                            .stroke(accentColor, lineWidth: 1.5)
-                            .frame(width: 18, height: 18)
-                        Circle()
-                            .fill(accentColor)
-                            .frame(width: 9, height: 9)
-                    }
-                    .opacity(isSelected ? 1 : 0)
-                    .scaleEffect(isSelected ? 1 : 0.1, anchor: .center)
-                    .animation(.spring(duration: 0.35, bounce: 0.3), value: isSelected)
-                    .frame(width: 18)
-                }
-                .padding(.leading, 34)
-                .padding(.trailing, 24)
-                .padding(.vertical, 18)
-            }
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .offset(x: xOffset)
-        }
-        .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-        // ── Gestos ───────────────────────────────────────────────────
-        .onTapGesture {
-            #if DEBUG && GESTURE_DIAGNOSTICS
-            glog("TAP focused=\(focusedPassageID?.uuidString.prefix(6) ?? "nil") reorder=\(drag?.id.uuidString.prefix(6) ?? "nil") sel=\(selectedPassageIDs.count) drag=\(isDragging)")
-            #endif
-            guard focusedPassageID != passage.id else { return }
-            guard selectedPassageIDs.isEmpty && !sorting else { return }
-            guard !isDragging && !isReordering else { return }
-            #if DEBUG && GESTURE_DIAGNOSTICS
-            glog("TAP → focusing [\(passage.id.uuidString.prefix(6))]")
-            #endif
-            focusedPassageID = passage.id
-        }
-        .gesture(PassageSwipeGesture(enabled: focusedPassageID == nil && !sorting) { state, offset in
-            switch state {
-            case .began, .changed:
-                dragOffset[passage.id] = offset
-            case .ended:
-                if isSelected {
-                    #if DEBUG && GESTURE_DIAGNOSTICS
-                    glog("SWIPE ended → deselect")
-                    #endif
-                    haptic(.soft)
-                    withAnimation(.spring(duration: 0.3)) {
-                        selectedPassageIDs.remove(passage.id)
-                        if selectedPassageIDs.isEmpty { showDeleteConfirm = false }
-                    }
-                } else if abs(offset) > threshold {
-                    #if DEBUG && GESTURE_DIAGNOSTICS
-                    glog("SWIPE ended → select (offset=\(Int(offset)))")
-                    #endif
-                    haptic(.soft)
-                    removeEmptyPassages(except: passage.id)
-                    withAnimation(.spring(duration: 0.3)) {
-                        selectedPassageIDs.insert(passage.id)
-                        showDeleteConfirm = false
-                    }
-                } else {
-                    #if DEBUG && GESTURE_DIAGNOSTICS
-                    glog("SWIPE ended → cancelled (offset=\(Int(offset)) threshold=\(Int(threshold)))")
-                    #endif
-                }
-                resetSwipe(passage.id)
-            case .cancelled, .failed:
-                resetSwipe(passage.id)
-            default: break
-            }
-        })
-        .gesture(PassageDragGesture(
-            delay: 0.4,
-            enabled: selectedPassageIDs.isEmpty && focusedPassageID == nil && !titleFocused
-        ) { state, y in
-            handleDrag(state, y: y, id: passage.id)
-        })
-        .overlay(alignment: .trailing) {
-            if sorting {
-                Image(systemName: "equal")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(titleColor)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-                    .gesture(PassageDragGesture(delay: 0, enabled: true) { state, y in
-                        handleDrag(state, y: y, id: passage.id)
-                    })
-                    .accessibilityLabel("Mover cita")
-                    .accessibilityAdjustableAction { direction in
-                        movePassage(passage.id, by: direction == .increment ? 1 : -1)
-                    }
-                    .padding(.trailing, 11)
-                    .transition(.opacity)
+            },
+            onFocus: { editor in
+                activeEditor = editor
+                if editor != nil { autofocusID = nil }
+            },
+            onFrame: { editorFrame = $0 },
+            onTextChange: revealCaret
+        )
+        .overlay(alignment: .bottomTrailing) {
+            if expandedID == passage.id, !keyboardVisible, activeEditor == nil,
+               autofocusID == nil, !passage.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                PassageReadingActions(
+                    text: passage.text,
+                    isFeatured: draft.featuredPassageID == passage.id,
+                    onFeature: {
+                        haptic(.soft)
+                        draft.featuredPassageID = draft.featuredPassageID == passage.id ? nil : passage.id
+                    },
+                    onShare: { share = SharedQuote(title: draft.bookTitle, passage: passage) }
+                )
+                .padding(.trailing, 20)
+                .padding(.bottom, 6)
+                .transition(.opacity)
             }
         }
+        .onGeometryChange(for: CGFloat?.self) { proxy in
+            expandedID == passage.id ? proxy.size.height : nil
+        } action: { height in
+            guard let height, height > 0, expandedID == passage.id,
+                  openingHeight == nil, autofocusID == nil, activeEditor == nil else { return }
+            openingHeight = height
+        }
+        .accessibilityAction(named: "Subir cita") { movePassage(passage.id, by: -1) }
+        .accessibilityAction(named: "Bajar cita") { movePassage(passage.id, by: 1) }
+        .clipShape(RoundedRectangle(cornerRadius: isReordering ? 16 : 0, style: .continuous))
         .shadow(color: .black.opacity(isReordering ? 0.35 : 0), radius: isReordering ? 10 : 0, y: 5)
         .scaleEffect(isReordering && !reduceMotion ? 1.025 : 1)
         .offset(y: passageOffset(passage.id))
@@ -607,7 +542,6 @@ struct EditView: View {
             }
         )
         .animation(.spring(duration: 0.3), value: isSelected)
-        .animation(reorderAnimation, value: isReordering)
     }
 
     // MARK: - Delete Notch
@@ -617,7 +551,9 @@ struct EditView: View {
             // Tooltip de confirmación — flota sobre el notch
             if showDeleteConfirm {
                 VStack(spacing: 10) {
-                    Text("¿Seguro que deseas\neliminar este quote?")
+                    Text(selectedPassageIDs.count == 1
+                            ? "¿Eliminar esta cita?"
+                            : "¿Eliminar las \(selectedPassageIDs.count) citas?")
                         .font(.system(size: 11, weight: .regular, design: .monospaced))
                         .tracking(0.5)
                         .multilineTextAlignment(.center)
@@ -643,63 +579,17 @@ struct EditView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
             }
 
-            HStack(spacing: 0) {
-                if selectedPassageIDs.count == 1,
-                   let featuredID = selectedPassageIDs.first,
-                   let passage = draft.passages.first(where: { $0.id == featuredID }) {
-                    let isFeatured = draft.coverPassage?.id == featuredID
-                    Button {
-                        guard draft.featuredPassageID != nil || !isFeatured else { return }
-                        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
-                        withAnimation(reorderAnimation) {
-                            draft.featuredPassageID = isFeatured ? nil : featuredID
-                        }
-                    } label: {
-                        Image(systemName: "bookmark")
-                            .symbolVariant(isFeatured ? .fill : .none)
-                            .symbolEffect(.bounce, value: !reduceMotion && isFeatured)
-                            .font(.system(size: 17, weight: .light))
-                            .foregroundStyle(isFeatured ? titleColor : titleColor.opacity(0.55))
-                            .frame(width: 64, height: 46)
-                    }
-                    .accessibilityLabel(isFeatured ? "Cita de portada" : "Destacar en portada")
-                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
-
-                    Rectangle()
-                        .fill(titleColor.opacity(0.15))
-                        .frame(width: 0.5, height: 26)
-                        .transition(.opacity)
-
-                    Button {
-                        showDeleteConfirm = false
-                        share = SharedQuote(title: draft.bookTitle, passage: passage)
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 17, weight: .light))
-                            .foregroundStyle(titleColor)
-                            .frame(width: 64, height: 46)
-                    }
-                    .accessibilityLabel("Compartir cita")
-                    .disabled(passage.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    Rectangle()
-                        .fill(titleColor.opacity(0.15))
-                        .frame(width: 0.5, height: 26)
+            Button {
+                withAnimation(.spring(duration: 0.25)) {
+                    showDeleteConfirm.toggle()
                 }
-
-                // Eliminar
-                Button {
-                    withAnimation(.spring(duration: 0.25)) {
-                        showDeleteConfirm.toggle()
-                    }
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 17, weight: .light))
-                        .foregroundStyle(showDeleteConfirm ? Color.red.opacity(0.5) : Color.red)
-                        .frame(width: 64, height: 46)
-                }
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 17, weight: .light))
+                    .foregroundStyle(showDeleteConfirm ? Color.red.opacity(0.5) : Color.red)
+                    .frame(width: 64, height: 46)
             }
-            .animation(.spring(duration: 0.3), value: selectedPassageIDs.count == 1)
+            .accessibilityLabel("Eliminar selección")
             .background(
                 RoundedRectangle(cornerRadius: 23)
                     .fill(cardBg)
@@ -781,20 +671,14 @@ struct EditView: View {
         }
     }
 
-    private func resetSwipe(_ id: UUID) {
-        withAnimation(.spring(duration: 0.3, bounce: 0)) {
-            dragOffset[id] = 0
-        }
-    }
-
     private func handleDrag(_ state: UIGestureRecognizer.State, y: CGFloat, id: UUID) {
         switch state {
         case .began:
             guard drag == nil, let index = draft.passages.firstIndex(where: { $0.id == id }) else { return }
-            dragOffset.removeAll()
-            haptic(.medium)
+            pickup.impactOccurred()
+            crossing.prepare()
+            landing.prepare()
             withAnimation(reorderAnimation) {
-                sorting = true
                 drag = PassageReorder(id: id, source: index, originY: y, initialScroll: scrollY,
                                       fingerY: y, target: index)
             }
@@ -803,41 +687,60 @@ struct EditView: View {
             drag?.fingerY = y
             updateDestination()
         case .ended, .cancelled:
-            guard drag?.id == id else { return }
-            if state == .ended {
-                drag?.fingerY = y
-                updateDestination()
+            guard var active = drag, active.id == id, active.landingOffset == nil else { return }
+            let frames = draft.passages.compactMap { passageFrames[$0.id] }
+            let cancelled = state != .ended || frames.count != draft.passages.count
+            if !cancelled {
+                active.fingerY = y
+                active.target = active.destination(frames: frames, scroll: scrollY)
             }
-            guard let active = drag else { return }
-            withAnimation(reorderAnimation) {
-                if state == .ended && active.source != active.target {
-                    let passage = draft.passages.remove(at: active.source)
-                    draft.passages.insert(passage, at: active.target)
+            active.settle(frames: frames, cancelled: cancelled)
+            let source = active.source
+            let target = active.target
+            if source != target { landing.impactOccurred() }
+
+            // Encajar en el hueco antes de sustituir los offsets por el orden real.
+            withAnimation(.easeOut(duration: reduceMotion ? 0.1 : 0.18), completionCriteria: .removed) {
+                drag = active
+            } completion: {
+                guard drag?.id == id else { return }
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    if source != target, draft.passages.indices.contains(source),
+                       draft.passages.indices.contains(target), draft.passages[source].id == id {
+                        var passages = draft.passages
+                        let passage = passages.remove(at: source)
+                        passages.insert(passage, at: target)
+                        draft.passages = passages
+                    }
+                    drag = nil
                 }
-                drag = nil
             }
         default: break
         }
     }
 
     private func updateDestination() {
-        guard let active = drag else { return }
+        guard let active = drag, active.landingOffset == nil else { return }
         let frames = draft.passages.compactMap { passageFrames[$0.id] }
         guard frames.count == draft.passages.count else { return }
         let target = active.destination(frames: frames, scroll: scrollY)
         guard target != active.target else { return }
-        selectionHaptic()
+        crossing.selectionChanged()
+        crossing.prepare()
+        landing.prepare()
         withAnimation(reorderAnimation) { drag?.target = target }
     }
 
     private func passageOffset(_ id: UUID) -> CGFloat {
         guard let active = drag, let frame = passageFrames[active.id],
               let index = draft.passages.firstIndex(where: { $0.id == id }) else { return 0 }
-        return active.offset(index: index, scroll: scrollY, stride: frame.height + 0.5)
+        return active.offset(index: index, scroll: scrollY, stride: frame.height)
     }
 
     private func autoScroll() async {
-        while let active = drag, !Task.isCancelled {
+        while let active = drag, active.landingOffset == nil, !Task.isCancelled {
             let speed = active.scrollSpeed(height: viewportHeight)
             let next = min(maxScroll, max(0, scrollY + speed / 60))
             if speed != 0 && next != scrollY { position.scrollTo(y: next) }
@@ -846,7 +749,8 @@ struct EditView: View {
     }
 
     private func movePassage(_ id: UUID, by step: Int) {
-        guard drag == nil, let index = draft.passages.firstIndex(where: { $0.id == id }),
+        guard drag == nil, !passageActionsBlocked, selectedPassageIDs.isEmpty,
+              let index = draft.passages.firstIndex(where: { $0.id == id }),
               draft.passages.indices.contains(index + step) else { return }
         withAnimation(reorderAnimation) {
             draft.passages.swapAt(index, index + step)
