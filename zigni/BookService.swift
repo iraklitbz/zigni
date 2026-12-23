@@ -112,6 +112,11 @@ final class BookService {
         var result: [UUID: BookInfo] = [:]
         for card in cards where card.kind == .book && !card.usesQuill {
             if Task.isCancelled { break }
+            if let synopsis = card.sharedSynopsis {
+                result[card.id] = BookInfo(authors: card.choice?.authors ?? "", description: synopsis,
+                                           coverURL: nil, detailsUnavailable: false)
+                continue
+            }
             let title = card.bookTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let key = metadataKey(title, choice: card.choice)
             if let entry = await disk.read(key), !entry.data.isEmpty,
@@ -142,10 +147,10 @@ final class BookService {
             if !refresh && entry.data.isEmpty && entry.age < 86400 { return nil }
             stale = try? JSONDecoder().decode(BookInfo.self, from: entry.data)
             if let version = stale?.lookupVersion, (version == 7) != useSpanish { stale = nil }
-            if !refresh, let stale, stale.lookupVersion == 7 || stale.lookupVersion == 6 || (stale.lookupVersion == 5 && stale.catalogTitle != nil) {
+            if !refresh, let stale, stale.lookupVersion == 8 || stale.lookupVersion == 7 || stale.lookupVersion == 6 || (stale.lookupVersion == 5 && stale.catalogTitle != nil) {
                 if !stale.description.isEmpty && entry.age < lifetime { return stale }
                 // Las fichas antiguas sin texto deben repararse en el siguiente giro.
-                if stale.description.isEmpty, entry.age < 86400 { return stale }
+                if stale.description.isEmpty, stale.lookupVersion != 6, entry.age < 86400 { return stale }
             }
         }
         do {
@@ -269,23 +274,32 @@ final class BookService {
         }
         var synopsis = stored?.synopsis ?? Self.synopsis(details?.description ?? "")
         var unavailable = stored == nil && details == nil
-        if synopsis.isEmpty {
-            let alternate = matches.first { $0.key != hit.key && $0.sameAuthor(as: hit) }
-            var fallbacks = [alternate?.workURL?.appendingPathExtension("json"),
-                             hit.editions?.docs.first?.url].compactMap { $0 }
-            if choice == nil, title == "el nombre de la rosa", work.lastPathComponent != "OL8996439W",
-               let canonical = URL(string: "https://openlibrary.org/works/OL8996439W.json") {
-                fallbacks.append(canonical)
-            }
-            for fallback in fallbacks where synopsis.isEmpty {
-                do {
-                    let other: Work = try await request(fallback)
-                    synopsis = Self.synopsis(other.description ?? "")
-                    if !synopsis.isEmpty { unavailable = false }
-                } catch {
-                    try Task.checkCancellation()
-                    unavailable = true
+        var editorialSource: URL?
+        if synopsis.isEmpty, let review = Self.editorialReview(for: hit) {
+            synopsis = review.synopsis
+            editorialSource = review.source
+            unavailable = false
+        }
+        // Solo una petición adicional. Nunca encadenar búsquedas por edición.
+        if synopsis.isEmpty, details != nil {
+            do {
+                if choice == nil, title == "el nombre de la rosa", work.lastPathComponent != "OL8996439W",
+                   let url = URL(string: "https://openlibrary.org/works/OL8996439W.json") {
+                    let canonical: Work = try await request(url)
+                    synopsis = Self.synopsis(canonical.description ?? "")
+                } else if choice == nil, let url = hit.editions?.docs.first?.url {
+                    let edition: Work = try await request(url)
+                    synopsis = Self.synopsis(edition.description ?? "")
+                } else if let url = URL(string: work.absoluteString + "/editions.json?limit=20") {
+                    let editions: EditionPage = try await request(url)
+                    let preferred = editions.entries.first { $0.key != nil && $0.key == choice?.edition }
+                    let entries = [preferred].compactMap { $0 } + editions.entries
+                    synopsis = entries.lazy.compactMap { $0.description }
+                        .map { Self.synopsis($0) }.first { !$0.isEmpty } ?? ""
                 }
+            } catch {
+                try Task.checkCancellation()
+                unavailable = true
             }
         }
         #if DEBUG
@@ -308,11 +322,11 @@ final class BookService {
         // Para traducciones o subtítulos, ilustrar la obra mostrada, no la consulta original.
         let complete = !authors.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !synopsis.isEmpty
         return BookInfo(
-            summaryIssue: issue, sources: summary?.sources, authors: authors,
+            summaryIssue: issue, sources: summary?.sources ?? editorialSource.map { [$0] }, authors: authors,
             description: synopsis,
             coverURL: cover.flatMap { URL(string: "https://covers.openlibrary.org/b/id/\($0)-M.jpg?default=false") },
             detailsUnavailable: unavailable || issue != nil,
-            lookupVersion: summaries != nil ? 7 : 6,
+            lookupVersion: summaries != nil ? 7 : 8,
             workID: work.lastPathComponent,
             catalogTitle: (!matches.isEmpty || complete) ? hit.title : nil
         )
@@ -381,15 +395,33 @@ final class BookService {
         }
     }
 
+    private struct EditionPage: Decodable {
+        let entries: [Work]
+    }
+
+    private static func editorialReview(for hit: Search.Hit) -> (synopsis: String, source: URL)? {
+        guard hit.matches("Momentos estelares de la humanidad"),
+              hit.author_name?.contains(where: { $0.lowercased() == "stefan zweig" }) == true,
+              let source = URL(string: "https://www.acantilado.es/catalogo/momentos-estelares-de-la-humanidad/")
+        else { return nil }
+        return ("""
+        ¿Cuánto tiempo hace falta para cambiar la historia? A veces, apenas unos minutos. Stefan Zweig detiene el relato justo cuando aún son posibles varios desenlaces y nos acerca a quienes están a punto de vivir uno de ellos.
+
+        En estas miniaturas históricas, el lector pasa de las murallas de Constantinopla al campo de batalla de Waterloo y al pelotón de ejecución ante el que espera Dostoievski. También entra en la habitación donde Händel compone El Mesías. A Zweig le interesa tanto lo que ocurre en esos instantes como la distancia entre lo que sus protagonistas pueden saber y las consecuencias que nosotros ya conocemos.
+        """, source)
+    }
+
     private struct Work: Decodable {
+        let key: String?
         let description: String?
 
         let covers: [Int]?
-        private enum CodingKeys: CodingKey { case description, covers }
+        private enum CodingKeys: CodingKey { case description, covers, key }
         private struct TextValue: Decodable { let value: String }
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
+            key = try? fields.decode(String.self, forKey: .key)
             covers = try? fields.decode([Int].self, forKey: .covers)
             description = (try? fields.decode(String.self, forKey: .description))
                 ?? (try? fields.decode(TextValue.self, forKey: .description).value)

@@ -51,6 +51,8 @@ struct EditView: View {
 
     private func chooseBook(_ book: BookChoice) {
         titleSearchStarted = false
+        draft.sharedDrawing = nil
+        draft.sharedSynopsis = nil
         draft.identify(as: .book(book))
         if titleFocused { titleFocused = false }
     }
@@ -130,6 +132,8 @@ struct EditView: View {
                 }
                 Button {
                     draft.declinedMatching = false
+                    draft.sharedDrawing = nil
+                    draft.sharedSynopsis = nil
                     draft.choice = nil
                     draft.manualTitle = true
                     draft.kind = draft.kind == .book ? .author : .book
@@ -381,6 +385,8 @@ struct EditView: View {
                     set: { value in
                         if value != draft.bookTitle {
                             draft.declinedMatching = false
+                            draft.sharedDrawing = nil
+                            draft.sharedSynopsis = nil
                             draft.choice = nil
                             draft.manualTitle = true
                         }

@@ -62,7 +62,7 @@ struct CardView: View {
     var body: some View {
         let items = pages
         let title = quote.artKey
-        let art = quote.usesQuill ? EngravingLoader.quill : (artTitle == title ? downloadedRose : nil)
+        let art = quote.usesQuill ? EngravingLoader.quill : (quote.specialEngraving ?? (artTitle == title ? downloadedRose : nil))
         let hideBundledRose = RoseStudy.testingAstra && BookEngraving.isRose(title)
         let illustrated = quote.kind == .book && (art != nil || (!hideBundledRose && BookEngraving.matches(title)))
         VStack(alignment: .leading, spacing: 0) {
@@ -150,8 +150,13 @@ struct CardView: View {
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
-        .task(id: [title, quote.kind.rawValue, String(quote.usesQuill), String(artRevision)]) {
-            guard quote.kind == .book, !quote.usesQuill else { return }
+        .task(id: [title, quote.kind.rawValue, String(quote.usesQuill), String(quote.sharedDrawing?.count ?? 0), String(artRevision)]) {
+            guard quote.kind == .book, !quote.usesQuill, quote.specialEngraving == nil else { return }
+            if let received = quote.receivedDrawing {
+                artTitle = title
+                downloadedRose = received
+                return
+            }
             guard art == nil || artRevision > 0 else { return }
             if let drawing = await RoseStudy.load(title: title, workID: nil), !Task.isCancelled {
                 artTitle = title

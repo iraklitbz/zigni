@@ -33,6 +33,10 @@ private final class LibraryStub: URLProtocol {
             }
             precondition(url.absoluteString.contains("c%2B%2B"))
             json = #"{"docs":[{"key":"OL1W","title":"Other"},{"key":"/works/OL2W","title":"C++","author_name":["A"]}]}"#
+        case "/works/OL28388W.json", "/works/OL77W.json":
+            json = "{}"
+        case "/works/OL77W/editions.json":
+            json = #"{"entries":[{},{"description":{"value":"Otra edición"}}]}"#
         case "/works/OL6W.json":
             json = #"{"description":{"value":"Macondo"}}"#
         case "/works/OL8996439W.json":
@@ -66,6 +70,7 @@ struct CoreChecks {
         precondition(offset(484, 120, 600, 320) == 320) // Lista desplazada.
         precondition(offset(244, 120, 600, 320) == 240) // Inicio recortado.
         checkBookIndex()
+        try checkCardImport()
         let titleMatch = Quote(bookTitle: "El río", text: "Río")
         var byAuthor = Quote(bookTitle: "Poemas", text: "")
         byAuthor.choice = BookChoice(id: "OL12W", title: "Poemas", authors: "Del Río", edition: nil, cover: nil)
@@ -219,6 +224,12 @@ struct CoreChecks {
         let partial = try await failing.fetch(title: choices[1].title, choice: choices[1])
         precondition(partial?.authors == choices[1].authors && partial?.description.isEmpty == true)
         precondition(partial?.summaryIssue?.contains("502") == true && partial?.detailsUnavailable == true)
+        let zweig = BookChoice(id: "OL28388W", title: "Momentos estelares de la humanidad", authors: "Stefan Zweig", edition: nil, cover: nil)
+        let review = try await service.fetch(title: zweig.title, choice: zweig)
+        precondition(review?.sources?.first?.host == "www.acantilado.es" && review?.description.isEmpty == false)
+        let homonym = BookChoice(id: "OL77W", title: zweig.title, authors: "Otro", edition: nil, cover: nil)
+        let alternate = try await service.fetch(title: homonym.title, choice: homonym)
+        precondition(alternate?.description == "Otra edición" && alternate?.sources == nil)
         let translated = try await service.fetch(title: "Cien años de soledad")
         precondition(translated?.description == "Macondo")
         precondition(translated?.workID == "OL6W" && translated?.catalogTitle == "One hundred years of solitude")
@@ -254,6 +265,54 @@ struct CoreChecks {
         let kept = await cache.read("es:c++")
         precondition(byTitle == nil && byWork == nil && kept != nil)
         print("Core checks passed")
+    }
+
+    private static func checkCardImport() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var library = QuotesStore(saveURL: file)
+        var sent = Quote(bookTitle: "Libro", passages: [Passage(text: "Uno"), Passage(text: "Dos")])
+        sent.choice = BookChoice(id: "OL12W", title: "Libro", authors: "Autora", edition: nil, cover: nil)
+        sent.sharedDrawing = Data("trazos".utf8)
+        sent.sharedSynopsis = "Una historia"
+        sent.featuredPassageID = sent.passages[1].id
+        let received = try JSONDecoder().decode(Quote.self, from: JSONEncoder().encode(sent))
+        let local = try library.importCard(received)
+        precondition(local != sent.id && library.quotes[0].coverPassage?.text == "Dos")
+        sent.passages.append(Passage(text: " Tres "))
+        sent.featuredPassageID = sent.passages.last?.id
+        let merged = try library.importCard(sent)
+        precondition(merged == local)
+        _ = try library.importCard(sent)
+        let reopened = QuotesStore(saveURL: file)
+        precondition(reopened.quotes.count == 1)
+        let book = reopened.quotes[0]
+        precondition(book.passages.map(\.text) == ["Uno", "Dos", " Tres "])
+        precondition(book.coverPassage?.text == "Dos")
+        precondition(book.sharedDrawing == sent.sharedDrawing && book.sharedSynopsis == sent.sharedSynopsis)
+        sent.passages = [" Uno ", "Cuatro", "Cinco", "Cuatro"].map { Passage(text: $0) }
+        sent.sharedDrawing = Data("otro".utf8)
+        let plan = library.importPlan(for: sent)
+        precondition(plan.saved == [0] && plan.available == [1, 2])
+        _ = try library.importCard(sent, selection: [0, 2, 3])
+        let combined = library.quotes[0]
+        precondition(combined.passages.map(\.text) == ["Uno", "Dos", " Tres ", "Cinco"])
+        precondition(combined.sharedDrawing == book.sharedDrawing && combined.coverPassage?.text == "Dos")
+        var separate = Quote(bookTitle: "Mismo título", passages: sent.passages)
+        separate.featuredPassageID = separate.passages[0].id
+        let separateFile = file.appendingPathExtension("second")
+        defer { try? FileManager.default.removeItem(at: separateFile) }
+        var second = QuotesStore(saveURL: separateFile)
+        _ = try second.importCard(separate, selection: [2, 1])
+        precondition(second.quotes[0].passages.map(\.text) == ["Cuatro", "Cinco"])
+        precondition(second.quotes[0].featuredPassageID == nil)
+        _ = try second.importCard(separate)
+        precondition(second.quotes[0].coverPassage?.text == "Cinco")
+        precondition(second.importPlan(for: separate).available.isEmpty)
+        var other = Quote(bookTitle: "Otro", text: "Sin relación")
+        other.id = local
+        _ = try library.importCard(other)
+        precondition(library.quotes.count == 2 && library.quotes.last?.id == local)
     }
 
     private static func checkBookIndex() {

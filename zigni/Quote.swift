@@ -64,6 +64,8 @@ struct Quote: Identifiable, Codable, Equatable {
 
     var usesQuill: Bool { kind == .book && choice == nil && manualTitle }
     var choice: BookChoice?
+    var sharedDrawing: Data?
+    var sharedSynopsis: String?
     var artKey: String { choice.map { "work:" + $0.id } ?? bookTitle }
 
     var passages: [Passage] = []
@@ -110,6 +112,7 @@ struct Quote: Identifiable, Codable, Equatable {
     // ── Codable: migración desde formato antiguo (text: String) ───────
     enum CodingKeys: String, CodingKey {
         case id, bookTitle, kind, manualTitle, declinedMatching, choice, passages, updatedAt, featuredPassageID
+        case sharedDrawing, sharedSynopsis
         case legacyText      = "text"
         case legacyCreatedAt = "createdAt"
     }
@@ -119,6 +122,8 @@ struct Quote: Identifiable, Codable, Equatable {
         id        = try c.decode(UUID.self, forKey: .id)
         bookTitle = try c.decodeIfPresent(String.self, forKey: .bookTitle) ?? ""
         declinedMatching = try c.decodeIfPresent(Bool.self, forKey: .declinedMatching) ?? false
+        sharedDrawing = try c.decodeIfPresent(Data.self, forKey: .sharedDrawing)
+        sharedSynopsis = try c.decodeIfPresent(String.self, forKey: .sharedSynopsis)
         manualTitle = try c.decodeIfPresent(Bool.self, forKey: .manualTitle) ?? false
         kind = try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .book
         choice = kind == .book ? try c.decodeIfPresent(BookChoice.self, forKey: .choice) : nil
@@ -142,6 +147,8 @@ struct Quote: Identifiable, Codable, Equatable {
         try c.encode(id,        forKey: .id)
         try c.encode(bookTitle, forKey: .bookTitle)
         try c.encode(declinedMatching, forKey: .declinedMatching)
+        try c.encodeIfPresent(sharedDrawing, forKey: .sharedDrawing)
+        try c.encodeIfPresent(sharedSynopsis, forKey: .sharedSynopsis)
         try c.encode(manualTitle, forKey: .manualTitle)
         try c.encode(kind, forKey: .kind)
         try c.encodeIfPresent(choice, forKey: .choice)

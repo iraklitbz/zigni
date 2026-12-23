@@ -4,12 +4,12 @@ import SwiftUI
 import Security
 #endif
 
-struct RoseStudy: Decodable {
+struct RoseStudy: Codable {
     let source: String
     let ink: Layer
     let shade: Layer
 
-    struct Layer: Decodable {
+    struct Layer: Codable {
         let lines: [[CGFloat]]
         let circles: [[CGFloat]]
         let curves: [[CGFloat]]
@@ -32,6 +32,12 @@ struct RoseStudy: Decodable {
             c.strokeEngraving(progress)
         }
     }
+
+    static let zweig: RoseStudy? = {
+        guard let url = Bundle.main.url(forResource: "ZweigStudy", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }()
 
     static let bundled: RoseStudy? = {
         guard let url = Bundle.main.url(forResource: "RoseStudy", withExtension: "json"),
@@ -215,5 +221,15 @@ extension CGContext {
         guard fraction > 0, let original else { return }
         addPath(Path(original).trimmedPath(from: 0, to: fraction).cgPath)
         strokePath()
+    }
+}
+
+extension Quote {
+    var specialEngraving: RoseStudy? {
+        guard kind == .book, !usesQuill else { return nil }
+        let known = ["OL28388W", "OL34765241W", "OL37475695W"].contains(choice?.id ?? "")
+        let titleMatches = bookTitle.localizedCaseInsensitiveCompare("Momentos estelares de la humanidad") == .orderedSame
+        guard known || (titleMatches && (choice == nil || choice?.authors.localizedCaseInsensitiveContains("Stefan Zweig") == true)) else { return nil }
+        return RoseStudy.zweig
     }
 }

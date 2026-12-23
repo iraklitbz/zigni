@@ -117,6 +117,72 @@ struct QuotesStore {
         }.randomElement()
     }
 
+    func importTarget(for card: Quote) -> Quote? {
+        let key = Self.identity(card)
+        return quotes.first { !key.isEmpty && Self.identity($0) == key }
+    }
+
+    struct ImportPlan {
+        let existing: Quote?
+        let available: Set<Int>
+        let saved: Set<Int>
+
+        init(card: Quote, existing: Quote?) {
+            self.existing = existing
+            func key(_ text: String) -> String {
+                text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            }
+            let local = Set(existing?.passages.map { key($0.text) } ?? [])
+            var seen = Set<String>()
+            var fresh = Set<Int>()
+            var duplicates = Set<Int>()
+            for (index, passage) in card.passages.enumerated() {
+                let text = key(passage.text)
+                if local.contains(text) { duplicates.insert(index) }
+                else if !text.isEmpty && seen.insert(text).inserted { fresh.insert(index) }
+            }
+            available = fresh
+            saved = duplicates
+        }
+    }
+
+    func importPlan(for card: Quote) -> ImportPlan {
+        ImportPlan(card: card, existing: importTarget(for: card))
+    }
+
+    mutating func importCard(_ card: Quote, selection: Set<Int>? = nil) throws -> UUID {
+        let plan = importPlan(for: card)
+        let selected = plan.available.intersection(selection ?? plan.available)
+        if selected.isEmpty {
+            if let existing = plan.existing { return existing.id }
+            guard card.passages.isEmpty && !card.bookTitle.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        var next = quotes
+        var merged = plan.existing ?? card
+        if plan.existing == nil {
+            merged.id = UUID()
+            merged.passages = []
+            merged.featuredPassageID = nil
+        }
+        for index in selected.sorted() {
+            let passage = card.passages[index]
+            let fresh = Passage(text: passage.text, createdAt: passage.createdAt)
+            merged.passages.append(fresh)
+            if plan.existing == nil && card.featuredPassageID == passage.id {
+                merged.featuredPassageID = fresh.id
+            }
+        }
+        // Sin favorita explícita, la portada local usa la última cita.
+        if let original = plan.existing, merged.featuredPassageID == nil {
+            merged.featuredPassageID = original.coverPassage?.id
+        }
+        merged.updatedAt = Date()
+        next.removeAll { $0.id == merged.id }
+        next.insert(merged, at: 0)
+        try persist(next)
+        return merged.id
+    }
+
     private mutating func persist(_ next: [Quote]) throws {
         guard !loadFailed else { throw CocoaError(.fileReadCorruptFile) }
         try JSONEncoder().encode(next).write(to: saveURL, options: .atomic)

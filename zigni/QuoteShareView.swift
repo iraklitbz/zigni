@@ -58,6 +58,8 @@ struct QuoteShareView: View {
             var drawing: RoseStudy?
             if item.book.usesQuill {
                 drawing = EngravingLoader.quill
+            } else if let received = item.book.specialEngraving ?? item.book.receivedDrawing {
+                drawing = received
             } else if item.book.kind == .book {
                 drawing = await RoseStudy.load(title: item.book.artKey, workID: nil)
             }

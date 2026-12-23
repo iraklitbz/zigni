@@ -167,6 +167,7 @@ struct BookshelfLoader: View {
 struct ExpandedCardBack: View {
     private let closeButtonTop: CGFloat = 60
     var onWork: (BookInfo) -> Void = { _ in }
+    let sharedSynopsis: String?
     let bookTitle: String
     var choice: BookChoice? = nil
     var isAuthor = false
@@ -241,6 +242,12 @@ struct ExpandedCardBack: View {
                 }
         )
         .task(id: [String(attempt), choice?.id ?? "", String(offersMatching)]) {
+            if let sharedSynopsis, !sharedSynopsis.isEmpty {
+                bookInfo = BookInfo(authors: choice?.authors ?? "", description: sharedSynopsis,
+                                    coverURL: nil, detailsUnavailable: false)
+                isLoading = false
+                return
+            }
             if offersMatching {
                 isLoading = true
                 failed = false

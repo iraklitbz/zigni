@@ -10,6 +10,9 @@ struct ContentView: View {
     @State private var store       = QuotesStore()
     @State private var draft = Quote(passages: [])
     @AppStorage(ReadingTheme.preference) private var daytime = false
+    @State private var outgoing: CardFileSheet?
+    @State private var incoming: CardTransfer?
+    @State private var transferError = false
     @State private var searching = false
     @State private var showingSettings = false
     @State private var showingEditor = false
@@ -37,7 +40,7 @@ struct ContentView: View {
     }
 
     private func refreshArt() async {
-        let titles = Set(store.quotes.filter { $0.kind == .book && !$0.usesQuill }.map(\.artKey))
+        let titles = Set(store.quotes.filter { $0.kind == .book && !$0.usesQuill && $0.specialEngraving == nil && $0.sharedDrawing == nil }.map(\.artKey))
         var chosen: [String: String] = [:]
         for card in store.quotes { chosen[card.artKey] = card.choice?.id }
         pendingArt = pendingArt.filter { titles.contains($0.key) }
@@ -129,6 +132,14 @@ struct ContentView: View {
                             openEditor(quote)
                         }
                         .contextMenu {
+                            Button {
+                                Task {
+                                    do { outgoing = CardFileSheet(url: try await CardTransfer.export(quote)) }
+                                    catch { transferError = true }
+                                }
+                            } label: {
+                                Label("Compartir tarjeta", systemImage: "square.and.arrow.up")
+                            }
                             Button(role: .destructive) {
                                 deleteCard(quote)
                             } label: {
@@ -151,7 +162,8 @@ struct ContentView: View {
                    let eq  = store.quotes.first(where: { $0.id == eid }) {
                     let expanded = expandedCardID == eid
                     let last = eid == store.index.cards.last?.id
-                    ExpandedCardBack(onWork: { requestArt(eq.artKey, info: $0) },
+                    ExpandedCardBack(onWork: { if eq.specialEngraving == nil && eq.sharedDrawing == nil { requestArt(eq.artKey, info: $0) } },
+                                     sharedSynopsis: eq.sharedSynopsis,
                                      bookTitle: eq.bookTitle, choice: eq.choice,
                                      isAuthor: eq.kind == .author, manualTitle: eq.usesQuill,
                                      offersMatching: eq.offersMatching,
@@ -194,7 +206,7 @@ struct ContentView: View {
         .background {
             FloatingAddButton(
                 daytime: daytime,
-                visible: !searching && !showingSettings && flippedCardID == nil && !store.loadFailed && !saveFailed && !cardError
+                visible: outgoing == nil && incoming == nil && !searching && !showingSettings && flippedCardID == nil && !store.loadFailed && !saveFailed && !cardError
                     && (!showingEditor || editorCanAdd),
                 action: {
                     if showingEditor {
@@ -267,6 +279,34 @@ struct ContentView: View {
         }
         .alert("No se pudo actualizar la biblioteca", isPresented: $cardError) {
             Button("Aceptar", role: .cancel) {}
+        }
+        .onOpenURL { url in
+            do {
+                guard !store.loadFailed else { throw CocoaError(.fileReadCorruptFile) }
+                incoming = try CardTransfer.read(url)
+            } catch { transferError = true }
+        }
+        .sheet(item: $outgoing) { file in file }
+        .sheet(item: $incoming) { packet in
+            CardImportPreview(card: packet.card, plan: store.importPlan(for: packet.card)) { selection in
+                do {
+                    let id = try store.importCard(packet.card, selection: selection)
+                    flippedCardID = nil
+                    expandedCardID = nil
+                    searching = false
+                    memory = nil
+                    scrolledID = id
+                    incoming = nil
+                } catch {
+                    incoming = nil
+                    transferError = true
+                }
+            }
+        }
+        .alert("No se pudo procesar la tarjeta", isPresented: $transferError) {
+            Button("Aceptar", role: .cancel) {}
+        } message: {
+            Text("Comprueba que el archivo .zigni sea válido y que tengas espacio disponible.")
         }
         .sheet(isPresented: $showingSettings) {
             SettingsView(daytime: $daytime)
