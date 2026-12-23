@@ -44,7 +44,7 @@ final class BookService {
             // Un resultado vacío confirmado se vuelve a consultar al día siguiente.
             if !refresh && entry.data.isEmpty && entry.age < 86400 { return nil }
             stale = try? JSONDecoder().decode(BookInfo.self, from: entry.data)
-            if !refresh, let stale, stale.lookupVersion == 4 {
+            if !refresh, let stale, stale.lookupVersion == 5 {
                 if !stale.description.isEmpty && entry.age < lifetime { return stale }
                 // Las fichas antiguas sin texto deben repararse en el siguiente giro.
                 if stale.description.isEmpty, entry.age < 86400 { return stale }
@@ -119,10 +119,10 @@ final class BookService {
         query.host = "openlibrary.org"
         query.path = "/search.json"
         query.queryItems = [
-            URLQueryItem(name: "title", value: title),
+            URLQueryItem(name: "q", value: title),
             URLQueryItem(name: "lang", value: "es"),
             URLQueryItem(name: "fields", value: "key,title,author_name,cover_i,edition_count,editions,editions.key,editions.title"),
-            URLQueryItem(name: "limit", value: "5")
+            URLQueryItem(name: "limit", value: "10")
         ]
         query.percentEncodedQuery = query.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = query.url else { throw URLError(.badURL) }
@@ -131,12 +131,10 @@ final class BookService {
         // La obra puede estar catalogada en otro idioma. No descartar su
         // edición española por un registro duplicado con el título literal.
         let matches = hits.filter { $0.matches(title) }
-        guard let literal = matches.first ?? hits.first else { return nil }
-        let candidates = hits.filter { candidate in
-            candidate.key == literal.key ||
-            (candidate.sameAuthor(as: literal) && (candidate.matches(title) || candidate.key == hits.first?.key))
-        }
-        let hit = candidates.max { ($0.edition_count ?? 0) < ($1.edition_count ?? 0) } ?? literal
+        // El primer resultado con muchas ediciones descarta homónimos y registros
+        // sueltos sin perder el orden de relevancia de la búsqueda.
+        let most = matches.map { $0.edition_count ?? 0 }.max() ?? 0
+        guard let hit = matches.first(where: { ($0.edition_count ?? 0) * 4 >= most }) ?? hits.first else { return nil }
         guard let work = hit.workURL else { return nil }
         #if DEBUG
         print("Open Library: obra", hit.key, "resultados", hits.count)
@@ -151,7 +149,7 @@ final class BookService {
         var synopsis = Self.synopsis(details?.description ?? "")
         var unavailable = details == nil
         if synopsis.isEmpty {
-            let alternate = candidates.first { $0.key != hit.key && $0.matches(title) }
+            let alternate = matches.first { $0.key != hit.key && $0.sameAuthor(as: hit) }
             var fallbacks = [alternate?.workURL?.appendingPathExtension("json"),
                              hit.editions?.docs.first?.url].compactMap { $0 }
             if title == "el nombre de la rosa", work.lastPathComponent != "OL8996439W",
@@ -178,7 +176,7 @@ final class BookService {
             description: synopsis,
             coverURL: cover.flatMap { URL(string: "https://covers.openlibrary.org/b/id/\($0)-M.jpg?default=false") },
             detailsUnavailable: unavailable,
-            lookupVersion: 4,
+            lookupVersion: 5,
             workID: work.lastPathComponent,
             catalogTitle: matches.isEmpty ? nil : hit.title
         )

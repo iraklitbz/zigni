@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { render, subjects, settings } from "../src/engraving.js";
 import { validDrawing } from "../src/generate.js";
+import { addPath } from "../src/paths.js";
 import worker from "../src/index.js";
 
 test("D1: lectura de ficha y grabado, sin escritura pública", async () => {
@@ -11,7 +12,7 @@ test("D1: lectura de ficha y grabado, sin escritura pública", async () => {
   db.exec(readFileSync("migrations/0001_library.sql", "utf8"));
   const drawing = readFileSync("../zigni/RoseStudy.json", "utf8");
   db.prepare("INSERT INTO books(work_id,title) VALUES(?,?)").run("OL8996439W", "El nombre de la rosa");
-  db.prepare("INSERT INTO book_illustrations(work_id,version,drawing) VALUES(?,1,?)").run("OL8996439W", drawing);
+  db.prepare("INSERT INTO book_illustrations(work_id,version,drawing) VALUES(?,4,?)").run("OL8996439W", drawing);
   const DB = { prepare: sql => ({ bind: (...args) => ({ first: () => db.prepare(sql).get(...args) }) }) };
   const get = (path, method = "GET") => worker.fetch(new Request("https://example.test" + path, { method }), { DB });
   const path = "/api/books/OL8996439W";
@@ -44,7 +45,7 @@ test("Autorización, error de saldo, concurrencia y lectura sin segunda generaci
   const path = "https://example.test/api/books/OL8996439W/illustration";
   const request = () => worker.fetch(new Request(path, { method: "POST",
     headers: { Authorization: "Bearer test" } }), env);
-  const art = {anchor:"butterflies",connection:"literal",subject:"butterfly", setting:"flight", tilt:1};
+  const art = { scene: "Una casa", shading: ["M 110 120 L 120 110"], contour: ["M 100 200 L 100 100 L 200 100 Z", "M10 20 C 20 30 40 50 60 70", "no es un trazo", "M50 50 A 10 10 0 0 1 70 50"] };
   const model = t.mock.method(globalThis, "fetch", async () =>
     Response.json({ error: { code: "credit_balance_exhausted" } }, { status: 429 }));
   assert.equal((await request()).status, 502);
@@ -64,16 +65,34 @@ test("Autorización, error de saldo, concurrencia y lectura sin segunda generaci
   }), env);
   assert.equal((await other("OL42W", "invalid")).status, 401);
   assert.equal((await other("OL42W")).status, 200);
-  assert.match(JSON.parse(model.mock.calls.at(-1).arguments[1].body).input, /Cien años de soledad/);
-  assert.match(JSON.parse(model.mock.calls.at(-1).arguments[1].body).input, /Macondo/);
-  art.connection = "central_theme";
-  assert.equal((await other("OL45W")).status, 422);
+  assert.equal(model.mock.callCount(), 3);
+  const [endpoint, options] = model.mock.calls.at(-1).arguments;
+  assert.equal(endpoint, "https://api.openai.com/v1/responses");
+  const payload = JSON.parse(options.body);
+  assert.equal(payload.model, "gpt-6.1-terra");
+  assert.match(payload.input, /Cien años de soledad/);
+  assert.match(payload.input, /Gabriel García Márquez/);
+  assert.match(payload.input, /Macondo/);
+  art.contour = ["no es un trazo"];
+  assert.equal((await other("OL45W")).status, 502);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_illustrations WHERE work_id='OL45W'").get().n, 0);
   db.exec("UPDATE illustration_budget SET attempts=10");
+  env.DAILY_LIMIT = "10";
   assert.equal((await other("OL43W")).status, 429);
+  delete env.DAILY_LIMIT;
+  assert.equal((await other("OL43W")).status, 502);
+  assert.equal(db.prepare("SELECT attempts FROM illustration_budget").get().attempts, 11);
   assert.equal((await (await other("OL42W")).json()).cached, true);
-  assert.equal(model.mock.callCount(), 4);
-  assert.deepEqual((await (await worker.fetch(new Request(path), env)).json()).ink, render(art).ink);
+  assert.equal(model.mock.callCount(), 5);
+  const saved = await (await worker.fetch(new Request(path), env)).json();
+  assert.deepEqual(saved.ink.lines, [[100,200,100,100,200,100,100,200]]);
+  assert.equal(saved.ink.curves.length, 3);
+  assert.deepEqual(saved.shade.lines, [[110,120,120,110]]);
+  art.scene = "UNKNOWN";
+  art.contour = art.shading = [];
+  assert.equal((await other("OL46W")).status, 422);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_illustrations WHERE work_id='OL46W'").get().n, 0);
+  assert.equal(model.mock.callCount(), 6);
 });
 
 test("Todas las composiciones producen geometría válida y reproducible", () => {
@@ -84,4 +103,15 @@ test("Todas las composiciones producen geometría válida y reproducible", () =>
     assert.deepEqual(drawing, render(plan));
   }
   assert.throws(() => render({subject:"unknown", setting:"sun", tilt:0}));
+});
+
+test("Conversión de trazos SVG", () => {
+  const convert = text => { const layer = { lines: [], curves: [] }; return addPath(layer, text) && layer; };
+  assert.deepEqual(convert("m10 10h20v5l-20 0z").lines, [[10,10,30,10,30,15,10,15,10,10]]);
+  assert.deepEqual(convert("M0 0 Q 30 0 30 30").curves, [[0,0,20,0,30,10,30,30]]);
+  assert.deepEqual(convert("M0 0 C 0 10 10 20 20 20 S 40 10 40 0").curves[1], [20,20,30,20,40,10,40,0]);
+  const circle = convert("M100 50 a50 50 0 1 1 -100 0a50 50 0 11 100 0").curves;
+  assert.equal(circle.length, 4);
+  assert.deepEqual(circle.map(c => c.slice(-2)), [[50,100],[0,50],[50,0],[100,50]]);
+  for (const bad of ["", "L 1 2", "M 1", "M 1 2 C 3 4", "M1 2 url(x)"]) assert.equal(convert(bad), false, bad);
 });

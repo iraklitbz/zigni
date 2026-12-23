@@ -50,16 +50,26 @@ struct RoseStudy: Decodable {
 
 extension RoseStudy {
     private static let disk = BookCache()
-    // Limpieza puntual de dos grabados retirados. No afecta a futuras versiones de las obras.
+    // Limpieza puntual de grabados retirados. No afecta a futuras versiones de las obras.
     private static let cleanup = Task {
-        let marker = "removedEngravings.20261222"
+        let marker = "removedEngravings.20261223.1"
         guard !UserDefaults.standard.bool(forKey: marker) else { return }
         do {
             try await disk.removeDrawings(digests: [
+                "dbaa5c836bace2f9fa7cd875d6c3c74835fb14444a4bd47d221920573234654d",
                 "1ccd3c3a93689bd35e8759704759968525fff215bfe4f4dd7b488d5fe7620a6a",
-                "248439d5e2c39362a478908ce996d3ed3e6b6963e6557a1d1e9b0ad7971b4209"
+                "248439d5e2c39362a478908ce996d3ed3e6b6963e6557a1d1e9b0ad7971b4209",
+                "afc744e384c9f9dd79a2bba571784786cbf7e72d53fd7f5debd94e2fbc4e9da6",
+                "fce8115b4182009937fdd2b30a031bf15bf3f52a7da04fb83eae49e2a3c6c064",
+                "580dd61adb030c6eb819fb22ab1208dfee2f7144c8db95614528ed6700f234b4",
+                "ae071b74559ecddb0b2a5e9b70911feb153f177377ee336a81b1cd96fb342e28",
+                "e4e53dd965bf114059c91e91c451cd6f299fc4cd28b4642c486904bb93006019",
+                "2d25a11ac24725771436b470fb500d68dc0d3914c32c42ba19e2990c5ba793db",
+                "d0da4a9afd8183cd60b2cd028dca22e15fb5a082249fd90d56ba2c900b5cae02",
+                "27a46da0f10051af75a27d95cafd7ebc3fe44487b67942b87b9991b8f1b996e4",
+                "1097d8f8cb43264f3187ab90fd173f020b702a575f2754d512de420763a6b09c"
             ])
-            for id in ["OL1168083W", "OL3511459W"] {
+            for id in ["OL1168083W", "OL3511459W", "OL27448W", "OL8996439W", "OL362427W", "OL36287W", "OL872932W", "OL2625431W", "OL110971W", "OL455327W", "OL34793097W"] {
                 for query in ["", "?v=2"] {
                     if let url = URL(string: "https://zigni-api.iraklitbz.workers.dev/api/books/\(id)/illustration" + query) {
                         URLCache.shared.removeCachedResponse(for: URLRequest(url: url))
@@ -84,17 +94,20 @@ extension RoseStudy {
     static func load(title: String, workID: String?, info: BookInfo? = nil) async -> RoseStudy? {
         await cleanup.value
         let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let revision = normalized == "el nombre de la rosa" ? "v1" : "v2"
-        let key = "illustration:" + revision + ":" + normalized
+        let revision = "v4"
+        // Cambiar el prefijo descarta todas las copias guardadas en el dispositivo.
+        let store = "drawing2:"
+        let key = store + revision + ":" + normalized
         let entry = await disk.read(key)
         if let entry, let art = try? JSONDecoder().decode(Self.self, from: entry.data) {
             return art
         }
         guard let workID, workID.range(of: #"^OL[0-9]{1,16}W$"#, options: .regularExpression) != nil,
               let url = URL(string: "https://zigni-api.iraklitbz.workers.dev/api/books/\(workID)/illustration") else { return nil }
-        let remoteKey = url.absoluteString + ":" + revision
+        let remoteKey = store + url.absoluteString + ":" + revision
+        let catalog = workID == "OL27448W" ? "6" : "5"
         let endpoint = url.appending(queryItems: [URLQueryItem(name: "v", value: String(revision.dropFirst())),
-                                                  URLQueryItem(name: "catalog", value: "3")])
+                                                  URLQueryItem(name: "catalog", value: catalog)])
         if let cached = await disk.read(remoteKey) {
             if personalToken == nil && cached.data.isEmpty && cached.age < 3600 { return nil }
             if let art = try? JSONDecoder().decode(Self.self, from: cached.data) {
@@ -111,7 +124,7 @@ extension RoseStudy {
                     await disk.write(Data(), for: remoteKey)
                     return nil
                 }
-                let declined = remoteKey + ":no-motif:3:" + (info.description.isEmpty ? "title" : "synopsis")
+                let declined = remoteKey + ":no-motif:5:" + (info.description.isEmpty ? "title" : "synopsis")
                 if let previous = await disk.read(declined), previous.age < 86400 { return nil }
                 var post = URLRequest(url: url, timeoutInterval: 100)
                 post.httpMethod = "POST"
