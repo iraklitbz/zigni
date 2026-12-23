@@ -1,3 +1,7 @@
+> Actualización en feature/search: mostrar la sinopsis de Open Library en su idioma original.
+> El proveedor de traducción está desconectado en la app. La caché v7 en español
+> no se reutiliza para el texto original. La integración Terra queda como referencia.
+
 # Zigni · Estado del proyecto al 23 de diciembre de 2026
 
 ## Para retomar en feature/astra

@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var store       = QuotesStore()
     @State private var draft = Quote(passages: [])
     @AppStorage(ReadingTheme.preference) private var daytime = false
+    @State private var searching = false
     @State private var showingSettings = false
     @State private var showingEditor = false
     @State private var saveFailed = false
@@ -112,7 +113,7 @@ struct ContentView: View {
 
                 LibraryCarousel(cards: store.index.cards, layout: layout, indexWidth: inset,
                                 currentID: $scrolledID, settingsAvailable: !store.loadFailed,
-                                openSettings: { showingSettings = true }) { quote in
+                                openSettings: { showingSettings = true }, openSearch: { searching = true }) { quote in
                     SwipeableCard(
                         cardWidth: geo.size.width - inset,
                         canPage: quote.passageCount > 1,
@@ -125,10 +126,7 @@ struct ContentView: View {
                             drawingArt: quote.kind == .book && loadingArt.contains(quote.artKey),
                             memory: memory?.id == quote.id ? memory?.passage : nil
                         ) {
-                            draft = quote
-                            editorCanAdd = true
-                            editingIsNew = false
-                            showingEditor = true
+                            openEditor(quote)
                         }
                         .contextMenu {
                             Button(role: .destructive) {
@@ -139,9 +137,9 @@ struct ContentView: View {
                         }
                     }
                 }
-                .allowsHitTesting(flippedCardID == nil)
+                .allowsHitTesting(flippedCardID == nil && !searching)
 
-                if indexed && expandedCardID == nil && flippedCardID == nil {
+                if indexed && expandedCardID == nil && flippedCardID == nil && !searching {
                     BookIndexView(index: store.index, currentID: $scrolledID)
                         .frame(height: min(560, geo.size.height * 0.68))
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -153,7 +151,11 @@ struct ContentView: View {
                    let eq  = store.quotes.first(where: { $0.id == eid }) {
                     let expanded = expandedCardID == eid
                     let last = eid == store.index.cards.last?.id
-                    ExpandedCardBack(onWork: { requestArt(eq.artKey, info: $0) }, bookTitle: eq.bookTitle, choice: eq.choice, isAuthor: eq.kind == .author, manualTitle: eq.usesQuill) {
+                    ExpandedCardBack(onWork: { requestArt(eq.artKey, info: $0) },
+                                     bookTitle: eq.bookTitle, choice: eq.choice,
+                                     isAuthor: eq.kind == .author, manualTitle: eq.usesQuill,
+                                     offersMatching: eq.offersMatching,
+                                     identify: { identify(eq, as: $0) }) {
                         withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.42, bounce: 0.06)) {
                             flippedCardID  = nil
                             expandedCardID = nil
@@ -192,7 +194,7 @@ struct ContentView: View {
         .background {
             FloatingAddButton(
                 daytime: daytime,
-                visible: !showingSettings && flippedCardID == nil && !store.loadFailed && !saveFailed && !cardError
+                visible: !searching && !showingSettings && flippedCardID == nil && !store.loadFailed && !saveFailed && !cardError
                     && (!showingEditor || editorCanAdd),
                 action: {
                     if showingEditor {
@@ -204,6 +206,20 @@ struct ContentView: View {
                     }
                 }
             )
+        }
+        .overlay {
+            if store.index.cards.isEmpty && !store.loadFailed {
+                EmptyLibraryView(openSettings: { showingSettings = true }, create: enterCreateMode)
+            }
+        }
+        .overlay {
+            if searching {
+                LibrarySearchView(cards: store.index.cards, close: { searching = false }) { quote in
+                    searching = false
+                    scrolledID = quote.id
+                    openEditor(quote)
+                }
+            }
         }
         .preferredColorScheme(daytime ? .light : .dark)
         .overlay {
@@ -229,7 +245,7 @@ struct ContentView: View {
             if let id, id != memory?.id { memory = nil }
         }
         .overlay(alignment: .bottomLeading) {
-            if let removed, flippedCardID == nil {
+            if let removed, flippedCardID == nil, !searching {
                 Button { undoDelete(removed) } label: {
                     Label("Deshacer", systemImage: "arrow.uturn.backward")
                         .font(.subheadline.weight(.medium))
@@ -258,18 +274,38 @@ struct ContentView: View {
                 .presentationDragIndicator(.hidden)
                 .presentationCornerRadius(28)
         }
-        .sheet(isPresented: $showingEditor, onDismiss: saveDraft) {
+        .fullScreenCover(isPresented: $showingEditor, onDismiss: saveDraft) {
             EditView(draft: $draft, isNewQuote: editingIsNew,
                      canAdd: $editorCanAdd, addRequest: $addRequest)
                 .presentationBackground(bgColor)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.hidden)
-                .presentationCornerRadius(28)
         }
         .alert("No se pudo guardar la cita", isPresented: $saveFailed) {
             Button("Reintentar") { saveDraft() }
             Button("Volver al borrador") { showingEditor = true }
         }
+    }
+
+    private func identify(_ quote: Quote, as selection: Quote.Identification) {
+        guard flippedCardID == quote.id, quote.offersMatching else { return }
+        var updated = quote
+        updated.identify(as: selection)
+        do {
+            guard let savedID = try store.commit(updated) else { return }
+            // La fusión con un libro existente puede cambiar el identificador de tarjeta.
+            memory = nil
+            scrolledID = savedID
+            flippedCardID = savedID
+            expandedCardID = savedID
+        } catch {
+            cardError = true
+        }
+    }
+
+    private func openEditor(_ quote: Quote) {
+        draft = quote
+        editorCanAdd = true
+        editingIsNew = false
+        showingEditor = true
     }
 
     private func deleteCard(_ quote: Quote) {

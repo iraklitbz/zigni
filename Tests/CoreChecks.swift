@@ -2,6 +2,13 @@ import CoreGraphics
 import Foundation
 
 // swiftc zigni/{Quote,QuotesStore,BookService,BookCache,PassageReorder,PassageReadingLayout,LibraryLayout,BookIndex}.swift Tests/CoreChecks.swift -o /tmp/zigniChecks && /tmp/zigniChecks
+private struct FailedTranslation: SynopsisProvider {
+    func existing(_ id: String) async throws -> SpanishSummary? { nil }
+    func resolve(_ book: BookChoice?, text: String) async throws -> SpanishSummary? {
+        throw SummaryFailure.http(502)
+    }
+}
+
 private final class LibraryStub: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -59,6 +66,16 @@ struct CoreChecks {
         precondition(offset(484, 120, 600, 320) == 320) // Lista desplazada.
         precondition(offset(244, 120, 600, 320) == 240) // Inicio recortado.
         checkBookIndex()
+        let titleMatch = Quote(bookTitle: "El río", text: "Río")
+        var byAuthor = Quote(bookTitle: "Poemas", text: "")
+        byAuthor.choice = BookChoice(id: "OL12W", title: "Poemas", authors: "Del Río", edition: nil, cover: nil)
+        let bySummary = Quote(bookTitle: "Viaje", text: "")
+        let byQuote = Quote(bookTitle: "Notas", text: "Un río lejano")
+        let search = LibrarySearchIndex(cards: [byQuote, bySummary, byAuthor, titleMatch], metadata: [
+            bySummary.id: BookInfo(authors: "", description: "Cruzan el río", coverURL: nil, detailsUnavailable: false)
+        ])
+        precondition(search.matches("  RIO ") == [titleMatch, byAuthor, bySummary, byQuote])
+        precondition(search.matches("   ").isEmpty && search.matches("inexistente").isEmpty)
         for height: CGFloat in [390, 667, 850, 932, 1366] {
             let layout = LibraryLayout(height: height)
             let center = layout.cardHeight
@@ -82,11 +99,12 @@ struct CoreChecks {
         }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
-        try Data("[]".utf8).write(to: file)
+        // Primera instalación: todavía no existe el archivo de citas.
         var store = QuotesStore(saveURL: file)
         precondition(store.quotes.isEmpty && !store.loadFailed)
         let first = Quote(bookTitle: " Libro ", text: "Uno")
         try store.commit(first)
+        precondition(QuotesStore(saveURL: file).quotes.first?.id == first.id)
         try store.commit(Quote(bookTitle: "libro", passages: [Passage(text: "Dos"), Passage(text: "Tres")]))
         precondition(store.quotes.count == 1 && store.quotes[0].id == first.id)
         precondition(store.quotes[0].passages.map(\.text) == ["Uno", "Dos", "Tres"])
@@ -182,6 +200,25 @@ struct CoreChecks {
         let savedManual = QuotesStore(saveURL: choiceFile)
         precondition(savedManual.quotes.count == 5 && savedManual.quotes.first?.usesQuill == true)
         precondition(!authorCard.usesQuill)
+        precondition(manual.offersMatching)
+        manual.passages = [Passage(text: "Una cita conservada")]
+        manual.identify(as: .none)
+        try choiceStore.commit(manual)
+        let declined = QuotesStore(saveURL: choiceFile).quotes.first { $0.id == manual.id }
+        precondition(declined?.offersMatching == false && declined?.usesQuill == true)
+        var asAuthor = manual
+        asAuthor.identify(as: .author)
+        precondition(asAuthor.kind == .author && !asAuthor.offersMatching)
+        manual.identify(as: .book(choices[1]))
+        let linkedID = try choiceStore.commit(manual)
+        let linked = QuotesStore(saveURL: choiceFile).quotes.first { $0.id == linkedID }
+        precondition(linkedID != manual.id && linked?.choice == choices[1])
+        precondition(linked?.passages == manual.passages && linked?.offersMatching == false)
+        let failing = BookService(session: URLSession(configuration: config), disk: BookCache(directory: directory.appendingPathComponent("failed")))
+        failing.summaries = FailedTranslation()
+        let partial = try await failing.fetch(title: choices[1].title, choice: choices[1])
+        precondition(partial?.authors == choices[1].authors && partial?.description.isEmpty == true)
+        precondition(partial?.summaryIssue?.contains("502") == true && partial?.detailsUnavailable == true)
         let translated = try await service.fetch(title: "Cien años de soledad")
         precondition(translated?.description == "Macondo")
         precondition(translated?.workID == "OL6W" && translated?.catalogTitle == "One hundred years of solitude")

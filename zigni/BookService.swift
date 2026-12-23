@@ -10,7 +10,20 @@ protocol SynopsisProvider {
     func resolve(_ book: BookChoice?, text: String) async throws -> SpanishSummary?
 }
 
+enum SummaryFailure: Error {
+    case http(Int)
+    var message: String {
+        switch self {
+        case .http(401), .http(403): return "La sesión no permite generar la sinopsis."
+        case .http(429): return "Se alcanzó el límite de sinopsis. Inténtalo más tarde."
+        case .http(409): return "La sinopsis sigue preparándose."
+        case .http(let code): return "El servicio de sinopsis no respondió correctamente (\(code))."
+        }
+    }
+}
+
 struct BookInfo: Codable {
+    var summaryIssue: String? = nil
     var sources: [URL]? = nil
     let authors: String
     var description: String
@@ -94,6 +107,26 @@ final class BookService {
         return try await task.value
     }
 
+    // Home search must never fall back to a network lookup.
+    func localMetadata(for cards: [Quote]) async -> [UUID: BookInfo] {
+        var result: [UUID: BookInfo] = [:]
+        for card in cards where card.kind == .book && !card.usesQuill {
+            if Task.isCancelled { break }
+            let title = card.bookTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let key = metadataKey(title, choice: card.choice)
+            if let entry = await disk.read(key), !entry.data.isEmpty,
+               let info = try? JSONDecoder().decode(BookInfo.self, from: entry.data),
+               (info.lookupVersion == 7) == (summaries != nil) {
+                result[card.id] = info
+            }
+        }
+        return result
+    }
+
+    private func metadataKey(_ title: String, choice: BookChoice?) -> String {
+        choice.map { "es:work:" + $0.id } ?? ("es:" + title)
+    }
+
     func cachedWorkID(title: String) async -> String? {
         let key = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard let entry = await disk.read("es:" + key) else { return nil }
@@ -101,14 +134,14 @@ final class BookService {
     }
 
     private func cachedLookup(_ title: String, choice: BookChoice?, refresh: Bool) async throws -> BookInfo? {
-        let key = choice.map { "es:work:" + $0.id } ?? ("es:" + title)
+        let key = metadataKey(title, choice: choice)
         let useSpanish = summaries != nil
         var stale: BookInfo?
         if let entry = await disk.read(key) {
             // Un resultado vacío confirmado se vuelve a consultar al día siguiente.
             if !refresh && entry.data.isEmpty && entry.age < 86400 { return nil }
             stale = try? JSONDecoder().decode(BookInfo.self, from: entry.data)
-            if useSpanish && stale?.lookupVersion != 7 { stale = nil }
+            if let version = stale?.lookupVersion, (version == 7) != useSpanish { stale = nil }
             if !refresh, let stale, stale.lookupVersion == 7 || stale.lookupVersion == 6 || (stale.lookupVersion == 5 && stale.catalogTitle != nil) {
                 if !stale.description.isEmpty && entry.age < lifetime { return stale }
                 // Las fichas antiguas sin texto deben repararse en el siguiente giro.
@@ -116,13 +149,13 @@ final class BookService {
             }
         }
         do {
-            guard var info = try await lookup(title, choice: choice) else {
+            guard let info = try await lookup(title, choice: choice) else {
                 if let stale { return stale }
                 await disk.write(Data(), for: key)
                 return nil
             }
             if info.description.isEmpty, let stale, !stale.description.isEmpty {
-                info.description = stale.description
+                return stale
             }
             if info.detailsUnavailable { return info }
             if let data = try? JSONEncoder().encode(info) { await disk.write(data, for: key) }
@@ -215,11 +248,15 @@ final class BookService {
         #if DEBUG
         print("Open Library: obra", hit.key, "resultados", hits.count)
         #endif
-        let stored: SpanishSummary?
+        var stored: SpanishSummary?
+        var issue: String?
         if let summaries {
-            stored = try await summaries.existing(work.lastPathComponent)
-        } else {
-            stored = nil
+            do {
+                stored = try await summaries.existing(work.lastPathComponent)
+            } catch {
+                try Task.checkCancellation()
+                issue = (error as? SummaryFailure)?.message ?? "No se pudo consultar la biblioteca de sinopsis."
+            }
         }
         let details: Work?
         do {
@@ -256,8 +293,13 @@ final class BookService {
         #endif
         var summary = stored
         if let summaries, stored == nil {
-            if !unavailable || !synopsis.isEmpty {
-                summary = try await summaries.resolve(choice, text: synopsis)
+            if issue == nil && (!unavailable || !synopsis.isEmpty) {
+                do {
+                    summary = try await summaries.resolve(choice, text: synopsis)
+                } catch {
+                    try Task.checkCancellation()
+                    issue = (error as? SummaryFailure)?.message ?? "No se pudo preparar la sinopsis en español."
+                }
             }
             synopsis = summary?.synopsis ?? ""
         }
@@ -266,10 +308,10 @@ final class BookService {
         // Para traducciones o subtítulos, ilustrar la obra mostrada, no la consulta original.
         let complete = !authors.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !synopsis.isEmpty
         return BookInfo(
-            sources: summary?.sources, authors: authors,
+            summaryIssue: issue, sources: summary?.sources, authors: authors,
             description: synopsis,
             coverURL: cover.flatMap { URL(string: "https://covers.openlibrary.org/b/id/\($0)-M.jpg?default=false") },
-            detailsUnavailable: unavailable,
+            detailsUnavailable: unavailable || issue != nil,
             lookupVersion: summaries != nil ? 7 : 6,
             workID: work.lastPathComponent,
             catalogTitle: (!matches.isEmpty || complete) ? hit.title : nil
