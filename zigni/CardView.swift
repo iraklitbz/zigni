@@ -23,8 +23,7 @@ struct CardView: View {
     @State private var artTitle = ""
     @State private var drawingProgress: CGFloat = 1
     @State private var traceRequest = 0
-    var fontReady = false
-    var titleReady = false
+    @ScaledMetric(relativeTo: .title2) private var coverQuoteSize: CGFloat = 28
     var memory: Passage? = nil
     var onOpen: () -> Void = {}
     @State private var revealed = false
@@ -69,9 +68,7 @@ struct CardView: View {
         VStack(alignment: .leading, spacing: 0) {
             // ── Título del libro ──────────────────────────────
             Text(quote.bookTitle.isEmpty ? "título del libro" : quote.bookTitle)
-                .font(titleReady
-                    ? .custom(CardTypeface.title.name, size: 15, relativeTo: .subheadline).weight(.medium)
-                    : .system(size: 15, weight: .medium))
+                .font(ReadingTheme.bookTitleFont)
                 .tracking(1.7)
                 .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
@@ -213,9 +210,7 @@ struct CardView: View {
         let text = passage?.text ?? ""
         return ZStack(alignment: .bottomLeading) {
             Text(text.isEmpty ? "toca para escribir tu cita…" : text)
-                .font(fontReady
-                    ? .custom(CardTypeface.passage.name, size: 28, relativeTo: .title2)
-                    : .system(.title3, design: .serif))
+                .font(.system(size: coverQuoteSize, weight: .regular, design: .serif))
                 .foregroundStyle(text.isEmpty ? emptyColor : quoteColor)
                 .lineSpacing(7)
                 .lineLimit(10)

@@ -207,9 +207,13 @@ struct EditView: View {
                     .onTapGesture { dismissEditing() }
 
                 // ── Campo: título del libro ───────────────────────────
-                TextField("TÍTULO DEL LIBRO", text: $draft.bookTitle, axis: .vertical)
-                    .font(.custom(CardTypeface.title.name, size: 18, relativeTo: .body).weight(.medium))
-                    .tracking(1.2)
+                TextField("TÍTULO DEL LIBRO", text: Binding(
+                    get: { draft.bookTitle.uppercased() },
+                    set: { draft.bookTitle = $0 }
+                ), axis: .vertical)
+                    .font(ReadingTheme.bookTitleFont)
+                    .tracking(1.7)
+                    .lineSpacing(4)
                     .textInputAutocapitalization(.characters)
                     .lineLimit(1...3)
                     .foregroundStyle(titleFocused ? quoteColor : titleColor)
@@ -607,7 +611,7 @@ struct EditView: View {
     private func pasteBar(_ text: String) -> some View {
         HStack(spacing: 12) {
             Text(text)
-                .font(.system(size: 12, weight: .light, design: .serif))
+                .font(.system(size: 12, weight: .regular, design: .serif))
                 .foregroundStyle(quoteColor.opacity(0.55))
                 .lineLimit(1)
                 .truncationMode(.tail)
