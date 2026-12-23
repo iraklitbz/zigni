@@ -79,14 +79,23 @@ struct PassageTouchSurface: UIViewRepresentable {
 
 /// El desplazamiento vertical queda en manos del ScrollView desde el inicio.
 struct PassageSwipeGesture: UIGestureRecognizerRepresentable {
+    enum Direction { case left, right, both }
     let enabled: Bool
+    var direction: Direction = .both
     let action: (UIGestureRecognizer.State, CGFloat) -> Void
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var direction: Direction = .both
+
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             guard let pan = gesture as? UIPanGestureRecognizer else { return false }
             let velocity = pan.velocity(in: pan.view)
-            return abs(velocity.x) > abs(velocity.y) * 1.5
+            guard abs(velocity.x) > abs(velocity.y) * 1.5 else { return false }
+            switch direction {
+            case .left: return velocity.x < 0
+            case .right: return velocity.x > 0
+            case .both: return true
+            }
         }
     }
 
@@ -94,12 +103,14 @@ struct PassageSwipeGesture: UIGestureRecognizerRepresentable {
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let pan = UIPanGestureRecognizer()
+        context.coordinator.direction = direction
         pan.delegate = context.coordinator
         pan.isEnabled = enabled
         return pan
     }
 
     func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.direction = direction
         if pan.isEnabled != enabled { pan.isEnabled = enabled }
     }
 

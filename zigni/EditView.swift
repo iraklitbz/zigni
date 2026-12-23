@@ -180,6 +180,7 @@ struct EditView: View {
     @State private var activeEditor: UITextView?
     @State private var editorFrame: CGRect = .zero
     @State private var manualScroll = false
+    @State private var closing = false
 
     // ── Debug ──────────────────────────────────────────────────────────
     #if DEBUG && GESTURE_DIAGNOSTICS
@@ -232,6 +233,18 @@ struct EditView: View {
 
     private var passageActionsBlocked: Bool {
         expandedID != nil || titleFocused || keyboardVisible
+    }
+
+    private var canClose: Bool {
+        !closing && !passageActionsBlocked && activeEditor == nil && pendingFocus == nil
+            && selectedPassageIDs.isEmpty && drag == nil
+    }
+
+    private func saveAndClose() {
+        guard canClose else { return }
+        closing = true
+        removeEmptyPassages()
+        dismiss()
     }
 
     private var focusedPassageIsEmpty: Bool {
@@ -330,11 +343,8 @@ struct EditView: View {
             VStack(alignment: .leading, spacing: 0) {
 
                 HStack {
-                    if !passageActionsBlocked && selectedPassageIDs.isEmpty {
-                        ZigniIconButton(symbol: "chevron.down", label: "Guardar y cerrar libro") {
-                            removeEmptyPassages()
-                            dismiss()
-                        }
+                    if canClose {
+                        ZigniIconButton(symbol: "chevron.down", label: "Guardar y cerrar libro", action: saveAndClose)
                     } else if focusedPassageIsEmpty && UIImagePickerController.isSourceTypeAvailable(.camera) {
                         ZigniIconButton(symbol: "text.viewfinder", label: "Escanear texto", action: scanPassage)
                     }
@@ -615,6 +625,9 @@ struct EditView: View {
             }
         }
         .animation(.spring(duration: 0.35), value: selectedPassageIDs.isEmpty)
+        .gesture(PassageSwipeGesture(enabled: canClose, direction: .right) { state, offset in
+            if state == .ended && offset >= 72 { saveAndClose() }
+        })
         .interactiveDismissDisabled(drag != nil || passageActionsBlocked)
         .sheet(item: $share) { QuoteShareView(item: $0) }
         .alert("Escáner de texto no disponible", isPresented: $scanUnavailable) {

@@ -23,7 +23,7 @@ struct CardView: View {
     @State private var artTitle = ""
     @State private var drawingProgress: CGFloat = 1
     @State private var traceRequest = 0
-    @ScaledMetric(relativeTo: .title2) private var coverQuoteSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .title2) private var coverQuoteSize: CGFloat = 21
     var memory: Passage? = nil
     var onOpen: () -> Void = {}
     @State private var revealed = false
@@ -221,8 +221,7 @@ struct CardView: View {
                 .font(.system(size: coverQuoteSize, weight: .regular, design: .serif))
                 .foregroundStyle(text.isEmpty ? emptyColor : quoteColor)
                 .lineSpacing(7)
-                .lineLimit(10)
-                .minimumScaleFactor(0.85)
+                .lineLimit(3)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .bottomLeading)

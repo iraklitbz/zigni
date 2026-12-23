@@ -134,7 +134,8 @@ struct PassageRow: View {
             if mode == .reading || mode == .outside { onTap(nil) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .gesture(PassageSwipeGesture(enabled: mode == .reading || mode == .selecting) { state, offset in
+        .gesture(PassageSwipeGesture(enabled: mode == .reading || mode == .selecting,
+                                     direction: mode == .selecting ? .both : .left) { state, offset in
             switch state {
             case .began, .changed:
                 xOffset = offset
