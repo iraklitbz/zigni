@@ -15,21 +15,13 @@ struct EmptyLibraryView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 0) {
                         BookEngraving(title: "", rose: EngravingLoader.quill, progress: reduceMotion ? 1 : drawing)
-                            .frame(height: min(250, max(110, area.size.height * 0.39)))
+                            .frame(height: min(250, max(110, area.size.height * 0.48)))
 
                         Text("Hay frases que\nmerecen quedarse.")
                             .font(.system(.largeTitle, design: .serif))
                             .foregroundStyle(ReadingTheme.coverTitle)
                             .accessibilityAddTraits(.isHeader)
                             .padding(.horizontal, 22)
-
-                        Text("Guarda las palabras que te acompañan, de los libros que lees y las personas que admiras.")
-                            .font(.system(.body, design: .serif))
-                            .foregroundStyle(ReadingTheme.ink.opacity(0.75))
-                            .lineSpacing(5)
-                            .frame(maxWidth: 310)
-                            .padding(.horizontal, 32)
-                            .padding(.top, 18)
                     }
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, minHeight: area.size.height)
@@ -38,22 +30,17 @@ struct EmptyLibraryView: View {
             }
 
             Button(action: create) {
-                Text("Empieza tu primera colección")
-                    .font(.system(.callout, design: .serif).italic())
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-                    .frame(minHeight: 44)
+                WelcomeArrow()
+                    .trim(from: 0, to: reduceMotion ? 1 : guide)
+                    .stroke(ReadingTheme.bronze, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                    .frame(width: 170, height: 110)
+                    .contentShape(Rectangle())
             }
-            .foregroundStyle(ReadingTheme.bronze)
-
-            // La punta termina sobre el centro del botón flotante, en el área segura.
-            FirstQuoteGuide()
-                .trim(from: 0, to: reduceMotion ? 1 : guide)
-                .stroke(ReadingTheme.bronze.opacity(0.8), style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
-                .frame(height: 44)
-                .padding(.trailing, 24 + ZigniIconButton.diameter / 2)
-                .padding(.bottom, 9)
-                .accessibilityHidden(true)
+            .accessibilityLabel("Crear primera tarjeta")
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            // La punta queda alineada con el centro del botón flotante.
+            .padding(.trailing, 24 + ZigniIconButton.diameter / 2 - 12)
+            .padding(.bottom, 8)
 
             Button(action: openSettings) {
                 Label("Ajustes", systemImage: "gearshape")
@@ -79,28 +66,46 @@ struct EmptyLibraryView: View {
             }
             .padding(.bottom, 14)
         }
+        .background {
+            Canvas { context, size in
+                for row in 0...Int(size.height / 8) {
+                    for column in 0...Int(size.width / 16) {
+                        let x = CGFloat(column * 16 + (row.isMultiple(of: 2) ? 0 : 8))
+                        let y = CGFloat(row * 8)
+                        let edge = abs(2 * x / max(1, size.width) - 1)
+                        let strength = (row + column).isMultiple(of: 3) ? 0.052 : 0.026
+                        let color = ReadingTheme.mosaicColor(row: row, column: column, seed: 7)
+                        context.fill(mosaicTile(x: x, y: y),
+                                     with: .color(color.opacity(strength * (0.18 + Double(edge * edge)))))
+                    }
+                }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+        }
         .buttonStyle(.plain)
         .task(id: reduceMotion) {
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 3.2)) { drawing = 1 }
-            withAnimation(.easeOut(duration: 0.9).delay(2.2)) { guide = 1 }
+            withAnimation(.easeOut(duration: 1.3).delay(1.7)) { guide = 1 }
             withAnimation(.linear(duration: 2.4).delay(3).repeatForever(autoreverses: false)) { glow = 1 }
         }
     }
 }
 
-private struct FirstQuoteGuide: Shape {
+private struct WelcomeArrow: Shape {
     func path(in rect: CGRect) -> Path {
-        let x = rect.maxX
-        let y = rect.maxY
-        var line = Path()
-        line.move(to: CGPoint(x: x * 0.58, y: 1))
-        line.addCurve(to: CGPoint(x: x, y: y),
-                      control1: CGPoint(x: x * 0.7, y: y * 0.68),
-                      control2: CGPoint(x: x - 12, y: -8))
-        line.addLine(to: CGPoint(x: x - 9, y: y - 8))
-        line.move(to: CGPoint(x: x, y: y))
-        line.addLine(to: CGPoint(x: x + 3, y: y - 12))
-        return line
+        var path = Path()
+        path.move(to: CGPoint(x: 5, y: 9))
+        path.addCurve(to: CGPoint(x: 92, y: 32),
+                      control1: CGPoint(x: 24, y: 48), control2: CGPoint(x: 78, y: 59))
+        path.addCurve(to: CGPoint(x: 70, y: 38),
+                      control1: CGPoint(x: 106, y: 3), control2: CGPoint(x: 49, y: 11))
+        path.addCurve(to: CGPoint(x: 158, y: 106),
+                      control1: CGPoint(x: 92, y: 65), control2: CGPoint(x: 158, y: 39))
+        path.addQuadCurve(to: CGPoint(x: 142, y: 88), control: CGPoint(x: 151, y: 95))
+        path.move(to: CGPoint(x: 158, y: 106))
+        path.addQuadCurve(to: CGPoint(x: 168, y: 84), control: CGPoint(x: 161, y: 94))
+        return path
     }
 }
