@@ -18,6 +18,7 @@ struct PassageRow: View {
     let onFocus: (UITextView?) -> Void
     let onFrame: (CGRect) -> Void
     let onTextChange: () -> Void
+    let showHint: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var xOffset: CGFloat = 0
@@ -63,6 +64,18 @@ struct PassageRow: View {
                                 proxy.frame(in: .named("passageScroll"))
                             } action: { frame in
                                 onFrame(frame)
+                            }
+                            .overlay(alignment: .topLeading) {
+                                if showHint && text.isEmpty {
+                                    Text("«Todo empieza con una frase.»")
+                                        .font(.system(size: ReadingTheme.passageSize, design: .serif).italic())
+                                        .foregroundStyle(ReadingTheme.muted.opacity(0.75))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
+                                        .padding(.horizontal, 6)
+                                        .padding(.top, 8)
+                                        .allowsHitTesting(false)
+                                }
                             }
                             .onChange(of: text) { _, _ in onTextChange() }
                             .transition(.identity)
