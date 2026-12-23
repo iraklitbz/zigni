@@ -165,6 +165,7 @@ private struct BookshelfLoader: View {
 // MARK: - Vista expandida a pantalla completa
 
 struct ExpandedCardBack: View {
+    private let closeButtonTop: CGFloat = 60
     var onWork: (BookInfo) -> Void = { _ in }
     let bookTitle: String
     let onDismiss: () -> Void
@@ -206,8 +207,8 @@ struct ExpandedCardBack: View {
         }
         .overlay(alignment: .topTrailing) {
             ZigniIconButton(symbol: "xmark", label: "Cerrar ficha", action: onDismiss)
-            .padding(.top, 60)
-            .padding(.trailing, 20)
+                .padding(.top, closeButtonTop)
+                .padding(.trailing, 20)
         }
         // Swipe derecha siempre disponible, sin importar el estado del contenido
         .contentShape(Rectangle())
@@ -247,7 +248,7 @@ struct ExpandedCardBack: View {
                 Text(bookTitle)
                     .font(.system(.title, design: .serif))
                     .padding(.horizontal, 34)
-                    .padding(.top, 114)
+                    .padding(.top, closeButtonTop + ZigniIconButton.diameter + 32)
 
                 if !info.authors.isEmpty {
                     Text(info.authors)

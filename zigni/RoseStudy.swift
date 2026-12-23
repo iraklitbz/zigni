@@ -1,5 +1,8 @@
 import Foundation
 import SwiftUI
+#if DEBUG
+import Security
+#endif
 
 struct RoseStudy: Decodable {
     let source: String
@@ -84,14 +87,39 @@ extension RoseStudy {
         }
     }
 
-    // Solo la sesión privada de Xcode puede solicitar dibujos nuevos.
-    private static var personalToken: String? {
+    // Xcode provisiona la credencial del Worker una vez en cada dispositivo.
+    private static let personalToken: String? = {
         #if DEBUG
-        return ProcessInfo.processInfo.environment["ZIGNI_PERSONAL_TOKEN"]
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.iraklitbz.zigni.debug.illustrations",
+            kSecAttrAccount as String: "personal"
+        ]
+        if let token = ProcessInfo.processInfo.environment["ZIGNI_PERSONAL_TOKEN"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
+            let attributes: [String: Any] = [
+                kSecValueData as String: Data(token.utf8),
+                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            ]
+            var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            if status == errSecItemNotFound {
+                let item = query.merging(attributes) { _, value in value }
+                status = SecItemAdd(item as CFDictionary, nil)
+            }
+            if status != errSecSuccess { print("Grabado: error al guardar autorización", status) }
+            return token
+        }
+        var lookup = query
+        lookup[kSecReturnData as String] = true
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(lookup as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data, !data.isEmpty else { return nil }
+        return String(data: data, encoding: .utf8)
         #else
         return nil
         #endif
-    }
+    }()
 
     static var testingGemini: Bool { personalToken?.isEmpty == false }
 

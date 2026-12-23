@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 
 enum ReadingTheme {
+    static let bookTitleFont = Font.system(.subheadline, design: .serif).weight(.medium)
+    static let passageSize: CGFloat = 19
     static let preference = "daytimeReading"
 
     private static func color(_ day: UInt32, _ night: UInt32) -> UIColor {

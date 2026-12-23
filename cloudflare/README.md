@@ -8,7 +8,7 @@ Worker `zigni-api`, base D1 `zigni-library`. Las rutas GET de salud, ficha y dib
 
 ## Grabados en el iPhone personal
 
-Ejecutar el esquema local zigni desde Xcode en Debug. Su variable ZIGNI_PERSONAL_TOKEN corresponde al secreto PERSONAL_TOKEN del Worker. El esquema queda fuera de Git. Al cambiar de Mac, crear una credencial personal nueva y configurar ambos lados. No usar aquí GENERATION_TOKEN ni OPENAI_API_KEY. Release y los arranques independientes del depurador solo leen grabados existentes.
+Ejecutar el esquema local zigni desde Xcode en Debug una vez por dispositivo. Su variable ZIGNI_PERSONAL_TOKEN corresponde al secreto PERSONAL_TOKEN del Worker. El esquema queda fuera de Git. Debug guarda el token en el llavero local y lo usa también al abrir desde el icono. Para revocar el acceso, rotar PERSONAL_TOKEN en Cloudflare. Para actualizarlo en el teléfono, cambiar la variable del esquema y ejecutar de nuevo. No incluir claves de proveedores. Release solo lee grabados existentes.
 
 Al girar una tarjeta se resuelve la obra en Open Library. La app busca el dibujo local y luego consulta GET /api/books/{workID}/illustration. Ante un 404 y una coincidencia de título, la sesión personal puede enviar un POST autorizado con el título, autores y hasta 1800 caracteres de la sinopsis de Open Library. No envía citas. El Quijote conserva su dibujo local.
 

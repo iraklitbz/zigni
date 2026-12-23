@@ -14,8 +14,8 @@ struct PassageTextView: UIViewRepresentable {
         view.isScrollEnabled = false
         view.backgroundColor = .clear
         view.tintColor = ReadingTheme.bronzeColor
-        let system = UIFont.systemFont(ofSize: 19, weight: .light)
-        let font = UIFont(descriptor: system.fontDescriptor.withDesign(.serif) ?? system.fontDescriptor, size: 19)
+        let system = UIFont.systemFont(ofSize: ReadingTheme.passageSize, weight: .regular)
+        let font = UIFont(descriptor: system.fontDescriptor.withDesign(.serif) ?? system.fontDescriptor, size: ReadingTheme.passageSize)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 7
         let attributes: [NSAttributedString.Key: Any] = [

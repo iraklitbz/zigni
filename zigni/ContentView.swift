@@ -8,8 +8,6 @@ import SwiftUI
 struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var store       = QuotesStore()
-    @State private var fontReady = false
-    @State private var titleReady = false
     @State private var draft = Quote(passages: [])
     @AppStorage(ReadingTheme.preference) private var daytime = false
     @State private var showingSettings = false
@@ -72,8 +70,6 @@ struct ContentView: View {
                             showingBack: flippedCardID == quote.id,
                             artRevision: artRevision[quote.bookTitle, default: 0],
                             drawingArt: loadingArt.contains(quote.bookTitle),
-                            fontReady: fontReady,
-                            titleReady: titleReady,
                             memory: memory?.id == quote.id ? memory?.passage : nil
                         ) {
                             draft = quote
@@ -157,8 +153,6 @@ struct ContentView: View {
             )
         }
         .preferredColorScheme(daytime ? .light : .dark)
-        .task { fontReady = await CardTypeface.passage.load() }
-        .task { titleReady = await CardTypeface.title.load() }
         .overlay {
             if store.loadFailed {
                 ContentUnavailableView("No se pudieron leer tus citas", systemImage: "book.closed",

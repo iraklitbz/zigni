@@ -68,7 +68,7 @@ struct PassageRow: View {
                             .transition(.identity)
                     } else {
                         Text(text.isEmpty ? " " : text)
-                            .font(.system(size: 19, weight: .light, design: .serif))
+                            .font(.system(size: ReadingTheme.passageSize, weight: .regular, design: .serif))
                             .foregroundStyle(quoteColor)
                             .lineSpacing(7)
                             .lineLimit(2)

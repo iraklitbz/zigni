@@ -72,7 +72,7 @@ struct QuoteShareView: View {
                 if !item.title.isEmpty {
                     Rectangle().fill(gold).frame(width: 32, height: 1)
                     Text(item.title.uppercased())
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 11, weight: .medium, design: .serif))
                         .tracking(1.6).foregroundStyle(gold)
                 }
             }
