@@ -55,3 +55,14 @@ prueba El Señor de los Anillos. Para otra obra, usar npm run banana -- "Título
 Envía esos datos a Google en una llamada de dirección y la escena en otra de imagen.
 Puede consumir saldo. Guarda JSON e imagen en previews/, sin escribir en D1 ni modificar la app.
 npm test usa respuestas simuladas.
+
+## Prueba de grabados Gemini, rama feature/gmanai
+
+La ejecución Debug con ZIGNI_PERSONAL_TOKEN activo consulta y solicita ilustraciones
+con ?v=5 al abrir el dorso. Cada obra sin caché puede consumir saldo de Google.
+El Worker usa GEMINI_API_KEY como secreto y Nano Banana 3 con SVG_LAYERING.
+Descarta la previsualización, interpreta trazos SVG y guarda solo geometría animable en
+D1 v5. Un SVG incompatible o demasiado grande falla sin guardar y sin llamar a Terra.
+Las solicitudes sin v=5 conservan Terra v4. Ambas versiones comparten cuota y bloqueo
+por obra. La rosa incluida permanece oculta durante la prueba. El Quijote sigue local.
+npm test no llama a los modelos. El script npm run banana es una prueba antigua aparte.

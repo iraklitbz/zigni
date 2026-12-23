@@ -110,6 +110,26 @@ struct CoreChecks {
         precondition(store.index.firstCard(in: 15) == renamed.id)
         precondition(QuotesStore(saveURL: file).quotes.count == 2)
 
+        var conde = Quote(bookTitle: "El conde de Montecristo", text: "Primera")
+        conde.featuredPassageID = conde.passages.first?.id
+        let duplicate = Quote(bookTitle: " EL  CONDE DE\nMONTECRISTO ", text: "Segunda")
+        try JSONEncoder().encode([conde, duplicate]).write(to: file)
+        var library = QuotesStore(saveURL: file)
+        precondition(library.index.cards.count == 1)
+        precondition(library.quotes[0].passages == conde.passages + duplicate.passages)
+        precondition(library.quotes[0].featuredPassageID == conde.featuredPassageID)
+        let third = Quote(bookTitle: "Otro título", text: "Tercera")
+        try library.commit(third)
+        var edited = third
+        edited.bookTitle = "el conde de montecristo"
+        edited.featuredPassageID = third.passages.first?.id
+        let mergedID = try library.commit(edited)
+        precondition(mergedID == conde.id)
+        let reopenedLibrary = QuotesStore(saveURL: file)
+        precondition(reopenedLibrary.quotes.count == 1)
+        precondition(reopenedLibrary.quotes[0].passages.map(\.text) == ["Primera", "Segunda", "Tercera"])
+        precondition(reopenedLibrary.quotes[0].coverPassage?.text == "Tercera")
+
         let corrupt = Data("invalid".utf8)
         try corrupt.write(to: file)
         var broken = QuotesStore(saveURL: file)

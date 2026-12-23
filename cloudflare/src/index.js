@@ -21,7 +21,7 @@ export default {
       ? "SELECT drawing FROM book_illustrations WHERE work_id = ? AND version = ?"
       : "SELECT work_id, title, authors, synopsis, cover_url FROM books WHERE work_id = ?";
     try {
-      const row = await env.DB.prepare(sql).bind(...(illustration ? [id, version(id)] : [id])).first();
+      const row = await env.DB.prepare(sql).bind(...(illustration ? [id, version(request)] : [id])).first();
       if (!row) return notFound();
       return Response.json(illustration ? JSON.parse(row.drawing) : row, {
         headers: { "Cache-Control": "public, max-age=3600" },

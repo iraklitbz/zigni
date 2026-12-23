@@ -115,3 +115,39 @@ test("Conversión de trazos SVG", () => {
   assert.deepEqual(circle.map(c => c.slice(-2)), [[50,100],[0,50],[50,0],[100,50]]);
   for (const bad of ["", "L 1 2", "M 1", "M 1 2 C 3 4", "M1 2 url(x)"]) assert.equal(convert(bad), false, bad);
 });
+
+test("Gemini v5 comparte obra con Terra sin mezclar cachés ni facturar dos veces", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  for (const migration of ["0001_library", "0002_generation", "0003_budget"]) {
+    db.exec(readFileSync("migrations/" + migration + ".sql", "utf8"));
+  }
+  db.exec("INSERT INTO books(work_id,title) VALUES('OL8996439W','Rosa'); INSERT INTO book_illustrations VALUES('OL8996439W',4,'{}',CURRENT_TIMESTAMP)");
+  const env = {
+    PERSONAL_TOKEN: "private", GEMINI_API_KEY: "mock",
+    DB: {
+      prepare: sql => ({ bind: (...args) => ({
+        first: () => db.prepare(sql).get(...args),
+        run: () => ({ meta: db.prepare(sql).run(...args) }),
+      }) }),
+      batch: statements => statements.map(statement => statement.run()),
+    },
+  };
+  const path = "https://example.test/api/books/OL8996439W/illustration";
+  const request = (method, query="?v=5") => worker.fetch(new Request(path+query, {
+    method, headers: { Authorization: "Bearer private" }
+  }), env);
+  const model = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.match(url, /gemini-nano-banana-3:generateContent$/);
+    assert.equal(options.headers["x-goog-api-key"], "mock");
+    const svg = '<svg viewBox="0 0 360 236"><path d="M80 80L120 80L120 160Z M90 90C100 100 110 110 100 120 M90 90L105 105L105 120Z"/></svg>';
+    const parts = [{inlineData:{mimeType:"image/svg+xml", data:btoa(svg)}}];
+    return Response.json({candidates:[{content:{parts}}]});
+  });
+  assert.equal((await request("GET")).status,404);
+  assert.equal((await request("POST")).status,200);
+  assert.equal((await (await request("POST")).json()).cached,true);
+  assert.equal((await (await request("GET")).json()).source,"gemini-nano-banana-3");
+  assert.deepEqual(await (await request("GET","")).json(),{});
+  assert.equal(model.mock.callCount(),1);
+});
