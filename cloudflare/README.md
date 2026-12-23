@@ -108,3 +108,18 @@ En D1 nueva, aplicar las migraciones de `migrations/` en orden, incluida
 
 Verificación desde `cloudflare/`: `npm test` usa SQLite y respuestas simuladas.
 No hace solicitudes de pago. La prueba de una generación real se deja al usuario.
+
+## Piloto v7 (feature/engraving-v7)
+
+Solo en Debug personal, para OL274505W, OL8996439W y OL36287W. La versión 6 de Astra se mantiene intacta.
+GET v7 consulta sin generar; el primer flip sin caché hace POST autorizado. Terra prepara la escena y
+GPT Image 2.6 Sunburst genera un JPEG 1536x1024 xhigh. El Worker guarda el resultado en D1 v7.
+EngravingTrace en iOS convierte la imagen en vectores locales; la consola muestra el uso devuelto
+por ambos modelos en la primera generación. Si falla la conversión no eliminar D1: se puede repetir
+sin volver a facturar la imagen. El resto de libros conserva su ruta anterior.
+
+## v8: predeterminada para generación personal
+
+Mismo flujo que v7, con composición más sencilla y menos detalle. Sin lista de títulos.
+GET y POST v8 reutilizan ilustraciones existentes (v8 a v4) antes de generar.
+Solo el cliente personal pide v8. El resto sigue en v4.

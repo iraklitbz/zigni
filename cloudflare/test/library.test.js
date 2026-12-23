@@ -209,3 +209,46 @@ test("Sinopsis por obra: autorización, español sin IA, traducción, búsqueda 
   assert.equal((await call(5,"")).status,422);
   assert.equal((await call(5)).status,404);
 });
+
+test("v7: piloto aislado, dos llamadas y reutilización del JPEG", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  for (const migration of ["0001_library", "0002_generation", "0003_budget"])
+    db.exec(readFileSync("migrations/" + migration + ".sql", "utf8"));
+  db.exec("INSERT INTO books(work_id,title) VALUES('OL274505W','Cien años'); INSERT INTO book_illustrations VALUES('OL274505W',6,'{}',CURRENT_TIMESTAMP)");
+  const env = { PERSONAL_TOKEN:"test", OPENAI_API_KEY:"mock", DB:{
+    prepare: sql => ({ bind: (...args) => ({
+      first: () => db.prepare(sql).get(...args),
+      run: () => ({ meta: db.prepare(sql).run(...args) }),
+    }) }),
+    batch: statements => statements.map(statement => statement.run()),
+  }};
+  const call = (method, v = 7, id = "OL274505W") => worker.fetch(new Request(
+    "https://example.test/api/books/" + id + "/illustration?v=" + v,
+    { method, headers:{Authorization:"Bearer test"},
+      body:method === "POST" ? JSON.stringify({title:"Cien años",authors:"García Márquez"}) : undefined }
+  ),env);
+  const api = t.mock.method(globalThis,"fetch",async (url,options) => {
+    const body = JSON.parse(options.body);
+    if (url.endsWith("/responses")) {
+      assert.equal(body.model,"gpt-6.1-terra");
+      return Response.json({status:"completed",output:[{content:[{type:"output_text",text:"Macondo"}]}]});
+    }
+    assert.equal(body.model,"gpt-image-2.6-sunburst");
+    assert.equal(body.quality,"xhigh");
+    assert.match(body.prompt,/Macondo/);
+    return Response.json({data:[{b64_json:"AA=="}],usage:{output_tokens:2459}});
+  });
+  assert.equal((await call("POST",7,"OL1W")).status,403);
+  assert.equal((await call("GET")).status,404);
+  assert.equal((await (await call("POST")).json()).usage.image.output_tokens,2459);
+  assert.equal((await (await call("POST")).json()).cached,true);
+  assert.equal((await (await call("GET")).json()).jpeg,"AA==");
+  assert.deepEqual(await (await call("GET",6)).json(),{});
+  assert.equal(api.mock.callCount(),2);
+  assert.equal((await (await call("GET",8)).json()).jpeg,"AA==");
+  assert.equal((await (await call("POST",8)).json()).cached,true);
+  assert.equal((await call("POST",8,"OL1W")).status,200);
+  assert.equal((await (await call("GET",8,"OL1W")).json()).jpeg,"AA==");
+  assert.equal(api.mock.callCount(),4);
+});

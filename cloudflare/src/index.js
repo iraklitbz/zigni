@@ -23,7 +23,10 @@ export default {
     if (!match) return Response.json({ service: "zigni-api", status: "ok" });
 
     const [, id, illustration] = match;
-    const sql = illustration
+    // New clients can read both raster engravings and legacy vectors.
+    const sql = illustration && version(request) === 8
+      ? "SELECT drawing FROM book_illustrations WHERE work_id = ? AND version BETWEEN 4 AND ? ORDER BY version DESC LIMIT 1"
+      : illustration
       ? "SELECT drawing FROM book_illustrations WHERE work_id = ? AND version = ?"
       : "SELECT work_id, title, authors, synopsis, cover_url FROM books WHERE work_id = ?";
     try {

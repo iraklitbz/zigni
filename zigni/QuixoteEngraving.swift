@@ -17,7 +17,8 @@ struct BookEngraving: View, Animatable {
     }
 
     static func matches(_ title: String) -> Bool {
-        isRose(title) || title.range(of: #"\bquijote\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        if RoseStudy.testingAstra && ["don quijote", "don quijote de la mancha"].contains(title.lowercased()) { return false }
+        return isRose(title) || title.range(of: #"\bquijote\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     var body: some View {
