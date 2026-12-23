@@ -163,7 +163,6 @@ struct EditView: View {
     private var focusedPassageID: UUID? { activeEditor == nil ? nil : expandedID }
     let isNewQuote: Bool
     let showFirstPassageHint: Bool
-    @State private var hintPassageID: UUID?
 
     // Paleta
     private let bgColor     = ReadingTheme.background
@@ -637,7 +636,6 @@ struct EditView: View {
             if isNewQuote && selectedPassageIDs.isEmpty {
                 if draft.passages.isEmpty { draft.passages.append(Passage()) }
                 if let id = draft.passages.first?.id {
-                    if showFirstPassageHint { hintPassageID = id }
                     if passageFrames[id] != nil { autofocusID = id; expandedID = id }
                     else { pendingFocus = id }
                 }
@@ -706,11 +704,8 @@ struct EditView: View {
                 if editor != nil { autofocusID = nil }
             },
             onFrame: { editorFrame = $0 },
-            onTextChange: {
-                if hintPassageID == passage.id { hintPassageID = nil }
-                revealCaret()
-            },
-            showHint: hintPassageID == passage.id
+            onTextChange: revealCaret,
+            showHint: showFirstPassageHint && draft.passages.count == 1
         )
         .overlay(alignment: .bottomTrailing) {
             if expandedID == passage.id, !keyboardVisible, activeEditor == nil,
