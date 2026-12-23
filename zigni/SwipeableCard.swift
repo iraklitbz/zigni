@@ -171,6 +171,9 @@ struct ExpandedCardBack: View {
     var choice: BookChoice? = nil
     var isAuthor = false
     var manualTitle = false
+    let offersMatching: Bool
+    let identify: (Quote.Identification) -> Void
+    @State private var matches: [BookChoice] = []
     let onDismiss: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -188,7 +191,9 @@ struct ExpandedCardBack: View {
         ZStack {
             cardBG.ignoresSafeArea()
 
-            if isAuthor || manualTitle {
+            if offersMatching {
+                identificationView
+            } else if isAuthor || manualTitle {
                 VStack(spacing: 12) {
                     Text(bookTitle).font(.system(.title, design: .serif))
                     if isAuthor {
@@ -235,13 +240,27 @@ struct ExpandedCardBack: View {
                     onDismiss()
                 }
         )
-        .task(id: attempt) {
+        .task(id: [String(attempt), choice?.id ?? "", String(offersMatching)]) {
+            if offersMatching {
+                isLoading = true
+                failed = false
+                do {
+                    let books = try await BookService.shared.suggestions(for: bookTitle)
+                    guard !Task.isCancelled else { return }
+                    matches = books
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failed = true
+                }
+                isLoading = false
+                return
+            }
             guard !isAuthor, !manualTitle else { return }
             isLoading = true
             failed = false
             do {
                 let result = try await BookService.shared.fetch(title: bookTitle, choice: choice, refresh: attempt > 0)
-                if let result, !result.description.isEmpty { onWork(result) }
+                if let result, result.summaryIssue == nil, !result.detailsUnavailable { onWork(result) }
                 guard !Task.isCancelled else { return }
                 bookInfo = result
             } catch {
@@ -250,6 +269,68 @@ struct ExpandedCardBack: View {
             }
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: reduceMotion ? 0.16 : 0.32)) { isLoading = false }
+        }
+    }
+
+    private var identificationView: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(bookTitle)
+                    .font(.system(.title, design: .serif))
+                    .foregroundStyle(quoteColor)
+                Text("¿A qué libro pertenecen estas citas?")
+                    .font(.system(.body, design: .serif))
+                    .foregroundStyle(ReadingTheme.muted)
+                    .padding(.vertical, 18)
+                Divider()
+                if isLoading {
+                    BookshelfLoader()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                        .accessibilityLabel("Buscando libros")
+                } else if matches.isEmpty {
+                    Text(failed ? "No se pudo consultar Open Library." : "No encontramos coincidencias.")
+                        .foregroundStyle(ReadingTheme.muted)
+                        .padding(.top, 16)
+                    if failed {
+                        Button("Reintentar") { attempt += 1 }
+                            .frame(minHeight: 44)
+                    }
+                } else {
+                    ForEach(matches) { book in
+                        Button {
+                            identify(.book(book))
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(book.title)
+                                    .font(.system(.title3, design: .serif))
+                                    .foregroundStyle(quoteColor)
+                                Text(book.authors.isEmpty ? "Autor desconocido" : book.authors)
+                                    .font(.subheadline)
+                            }
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 14)
+                            .contentShape(Rectangle())
+                        }
+                        Divider()
+                    }
+                }
+                Button { identify(.none) } label: {
+                    Label("Ninguno de estos libros", systemImage: "pencil")
+                        .frame(minHeight: 44)
+                }
+                .padding(.top, 18)
+                Button { identify(.author) } label: {
+                    Label("Es un autor", systemImage: "person")
+                        .frame(minHeight: 44)
+                }
+            }
+            .foregroundStyle(titleColor)
+            .buttonStyle(.plain)
+            .padding(.horizontal, 34)
+            .padding(.top, closeButtonTop + ZigniIconButton.diameter + 32)
+            .padding(.bottom, 60)
         }
     }
 
@@ -298,7 +379,7 @@ struct ExpandedCardBack: View {
                 if info.description.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         if failed || info.detailsUnavailable {
-                            Text("No se pudo cargar la sinopsis.")
+                            Text(info.summaryIssue ?? "No se pudo cargar la sinopsis de Open Library.")
                         } else if attempt > 0 {
                             Text("No encontramos sinopsis para esta obra.")
                         }

@@ -45,3 +45,39 @@ struct BookIndex {
         return sections.min { abs($0 - slot) < abs($1 - slot) }
     }
 }
+
+struct LibrarySearchIndex {
+    private struct Entry {
+        let quote: Quote
+        let fields: [String]
+    }
+
+    private let entries: [Entry]
+
+    nonisolated private static func normalize(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                     locale: Locale(identifier: "es_ES"))
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    init(cards: [Quote], metadata: [UUID: BookInfo]) {
+        entries = cards.map { card in
+            let info = metadata[card.id]
+            let author = card.choice?.authors ?? info?.authors ?? ""
+            let fields = [card.bookTitle, author, info?.description ?? ""] + card.passages.map(\.text)
+            return Entry(quote: card, fields: fields.map(Self.normalize))
+        }
+    }
+
+    func matches(_ query: String) -> [Quote] {
+        let term = Self.normalize(query)
+        guard !term.isEmpty else { return [] }
+        var groups = [[Quote]](repeating: [], count: 4)
+        for entry in entries {
+            if let rank = entry.fields.firstIndex(where: { $0.contains(term) }) {
+                groups[min(rank, 3)].append(entry.quote)
+            }
+        }
+        return groups.flatMap { $0 }
+    }
+}

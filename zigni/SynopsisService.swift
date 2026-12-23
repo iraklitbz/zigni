@@ -19,7 +19,7 @@ struct SynopsisService: SynopsisProvider {
     func existing(_ id: String) async throws -> SpanishSummary? {
         guard let url = endpoint(id) else { throw URLError(.badURL) }
         let (result, code) = try await send(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8))
-        guard code == 404 || code == 200 else { throw URLError(.badServerResponse) }
+        guard code == 404 || code == 200 else { throw SummaryFailure.http(code) }
         return result
     }
 
@@ -45,7 +45,7 @@ struct SynopsisService: SynopsisProvider {
                 if let ready = try await existing(book.id) { return ready }
             }
         }
-        guard code == 200 || code == 422 else { throw URLError(.badServerResponse) }
+        guard code == 200 || code == 422 else { throw SummaryFailure.http(code) }
         return result
     }
 }

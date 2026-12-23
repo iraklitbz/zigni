@@ -26,7 +26,7 @@ struct QuotesStore {
                 }
             }
         } catch CocoaError.fileReadNoSuchFile {
-            quotes = Self.defaultQuotes
+            quotes = []
         } catch {
             loadFailed = true
         }
@@ -41,6 +41,7 @@ struct QuotesStore {
     }
 
     private static func merge(_ incoming: Quote, into book: inout Quote, preferIncoming: Bool) {
+        book.declinedMatching = book.declinedMatching || incoming.declinedMatching
         book.passages.append(contentsOf: incoming.passages)
         if let favorite = incoming.featuredPassageID, preferIncoming || book.featuredPassageID == nil {
             book.featuredPassageID = favorite
@@ -122,39 +123,4 @@ struct QuotesStore {
         quotes = next
         index = BookIndex(next)
     }
-
-    // MARK: - Citas de ejemplo (primer arranque)
-
-    private static let defaultQuotes: [Quote] = [
-        Quote(bookTitle: "El Principito",
-              text: "Lo esencial es invisible a los ojos. Solo se ve bien con el corazón.",
-              createdAt: Date().addingTimeInterval(-86400 * 1)),
-        Quote(bookTitle: "Cien años de soledad",
-              text: "No llores porque ya se acabó. Sonríe porque sucedió.",
-              createdAt: Date().addingTimeInterval(-86400 * 3)),
-        Quote(bookTitle: "Kafka en la orilla",
-              text: "Perderse en ocasiones no es siempre un error.",
-              createdAt: Date().addingTimeInterval(-86400 * 6)),
-        Quote(bookTitle: "Siddhartha",
-              text: "La sabiduría no puede transmitirse. La sabiduría que un sabio intenta transmitir suena siempre como una tontería.",
-              createdAt: Date().addingTimeInterval(-86400 * 10)),
-        Quote(bookTitle: "1984",
-              text: "Si quieres tener un secreto, debes ocultártelo también a ti mismo.",
-              createdAt: Date().addingTimeInterval(-86400 * 14)),
-        Quote(bookTitle: "La insoportable levedad del ser",
-              text: "La felicidad es el anhelo de la repetición.",
-              createdAt: Date().addingTimeInterval(-86400 * 20)),
-        Quote(bookTitle: "El nombre de la rosa",
-              text: "Los libros no están hechos para que creamos lo que dicen, sino para que los examinemos.",
-              createdAt: Date().addingTimeInterval(-86400 * 27)),
-        Quote(bookTitle: "Stoner",
-              text: "Un hombre que trabaja con sus manos, su mente y su corazón, con amor e imaginación, puede lograr la grandeza.",
-              createdAt: Date().addingTimeInterval(-86400 * 35)),
-        Quote(bookTitle: "Don Quijote de la Mancha",
-              text: "El que lee mucho y anda mucho, ve mucho y sabe mucho.",
-              createdAt: Date().addingTimeInterval(-86400 * 45)),
-        Quote(bookTitle: "Ficciones",
-              text: "El tiempo se bifurca perpetuamente hacia innumerables futuros.",
-              createdAt: Date().addingTimeInterval(-86400 * 60)),
-    ]
 }

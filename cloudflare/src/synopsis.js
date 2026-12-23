@@ -12,7 +12,7 @@ async function terra(env, book, search) {
     ? "Busca la obra exacta por título y autor en fuentes editoriales o bibliotecas fiables. Redacta en español una sinopsis original de 120-150 palabras sin spoilers. Incluye citas web. Si no puedes verificar la obra o faltan datos fiables devuelve solo UNKNOWN."
     : "Traduce la sinopsis al español natural sin inventar ni resumir. Si ya está en español, devuelve el original sin cambios. Si no es una sinopsis devuelve solo UNKNOWN.";
   const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(60000),
+    method: "POST", redirect: "manual", signal: AbortSignal.timeout(60000),
     headers: { Authorization: "Bearer " + env.OPENAI_API_KEY, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: "gpt-6.1-terra", store: false, max_output_tokens: 4000,

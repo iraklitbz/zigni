@@ -20,32 +20,88 @@ struct EditView: View {
     @Binding var draft: Quote
     @FocusState private var titleFocused: Bool
     @State private var suggestions: [BookChoice] = []
-    @State private var loadingQuery: String?
     @State private var resultsFor = ""
+    @State private var titleSearchStarted = false
 
     private var titleQuery: String {
-        guard titleFocused else { return "" }
+        guard titleSearchStarted else { return "" }
         return draft.bookTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private var searchingTitle: Bool {
+        draft.kind == .book && draft.choice == nil && titleQuery.count >= 3 && resultsFor != titleQuery
     }
 
     private func suggestTitles(_ query: String) async {
         resultsFor = ""
         guard query.count >= 3 else { return }
-        do {
-            try await Task.sleep(for: .milliseconds(500))
-            var books: [BookChoice] = []
-            if draft.kind == .book, draft.choice == nil {
-                try Task.checkCancellation()
-                loadingQuery = query
-                defer { if loadingQuery == query { loadingQuery = nil } }
-                books = (try? await BookService.shared.suggestions(for: query)) ?? []
+        var books: [BookChoice] = []
+        if draft.kind == .book, draft.choice == nil {
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                books = try await BookService.shared.suggestions(for: query)
+            } catch {
+                // Sin conexión se puede seguir escribiendo y elegir «Es un autor».
             }
-            guard !Task.isCancelled, titleQuery == query else { return }
-            suggestions = books
-            resultsFor = query
-        } catch {
-            // Sin conexión el título sigue siendo editable.
         }
+        guard !Task.isCancelled, titleQuery == query else { return }
+        suggestions = books
+        resultsFor = query
+    }
+
+    private func chooseBook(_ book: BookChoice) {
+        titleSearchStarted = false
+        draft.identify(as: .book(book))
+        if titleFocused { titleFocused = false }
+    }
+
+    private var proposedBook: BookChoice? {
+        guard !titleFocused, !draft.declinedMatching, draft.choice == nil, draft.kind == .book,
+              !resultsFor.isEmpty, resultsFor == titleQuery else { return nil }
+        return suggestions.first
+    }
+
+    private func bookConfirmation(_ book: BookChoice) -> some View {
+        HStack(spacing: 0) {
+            Menu {
+                ForEach(suggestions) { item in
+                    Button {
+                        chooseBook(item)
+                    } label: {
+                        Text(item.title)
+                        Text(item.authors.isEmpty ? "Autor desconocido" : item.authors)
+                    }
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("¿Es este libro?").font(.caption).foregroundStyle(titleColor)
+                    Text(book.title).font(.system(.body, design: .serif)).foregroundStyle(quoteColor)
+                    if !book.authors.isEmpty {
+                        Text(book.authors).font(.subheadline).foregroundStyle(titleColor)
+                    }
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint("Ver opciones de libros")
+            Button { chooseBook(book) } label: {
+                Image(systemName: "checkmark").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Vincular libro")
+            Button {
+                draft.identify(as: .none)
+            } label: {
+                Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Mantener mi título")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(titleColor)
+        .padding(.leading, 34)
+        .padding(.trailing, 22)
+        .padding(.vertical, 8)
+        .background(titleColor.opacity(0.055))
     }
 
     private var suggestionList: some View {
@@ -53,11 +109,7 @@ struct EditView: View {
             VStack(spacing: 0) {
                 ForEach(suggestions) { book in
                     Button {
-                        draft.bookTitle = book.title
-                        draft.kind = .book
-                        draft.manualTitle = false
-                        draft.choice = book
-                        titleFocused = false
+                        chooseBook(book)
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(book.title)
@@ -77,6 +129,7 @@ struct EditView: View {
                     Divider().overlay(titleColor.opacity(0.18))
                 }
                 Button {
+                    draft.declinedMatching = false
                     draft.choice = nil
                     draft.manualTitle = true
                     draft.kind = draft.kind == .book ? .author : .book
@@ -296,8 +349,7 @@ struct EditView: View {
                         }
                     } else if activeEditor != nil || titleFocused || keyboardVisible {
                         ZigniIconButton(symbol: "keyboard.chevron.compact.down", label: "Ocultar teclado") {
-                            if focusedPassageIsEmpty { dismissEditing() }
-                            else { hideKeyboard() }
+                            dismissEditing()
                         }
                     }
                 }
@@ -316,6 +368,7 @@ struct EditView: View {
                     get: { draft.bookTitle },
                     set: { value in
                         if value != draft.bookTitle {
+                            draft.declinedMatching = false
                             draft.choice = nil
                             draft.manualTitle = true
                         }
@@ -330,9 +383,12 @@ struct EditView: View {
                     .foregroundStyle(titleFocused ? quoteColor : titleColor)
                     .tint(titleColor)
                     .focused($titleFocused)
-                    .padding(.trailing, titleFocused ? 28 : 0)
+                    .onChange(of: titleFocused) { _, focused in
+                        if focused { titleSearchStarted = true }
+                    }
+                    .padding(.trailing, titleFocused || searchingTitle ? 28 : 0)
                     .overlay(alignment: .trailing) {
-                        if titleFocused, loadingQuery == titleQuery {
+                        if searchingTitle {
                             BookshelfLoader()
                                 .scaleEffect(0.58)
                                 .frame(width: 20, height: 20)
@@ -353,6 +409,14 @@ struct EditView: View {
                     .frame(height: 0.5)
                     .padding(.horizontal, 34)
                     .padding(.top, 14)
+
+                VStack(spacing: 0) {
+                    if let book = proposedBook {
+                        bookConfirmation(book)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: proposedBook?.id)
 
                 // ── Pasajes ───────────────────────────────────────────
                 ScrollView(.vertical, showsIndicators: false) {
@@ -650,7 +714,7 @@ struct EditView: View {
                         haptic(.soft)
                         draft.featuredPassageID = draft.featuredPassageID == passage.id ? nil : passage.id
                     },
-                    onShare: { share = SharedQuote(title: draft.bookTitle, passage: passage) }
+                    onShare: { share = SharedQuote(book: draft, passage: passage) }
                 )
                 .padding(.trailing, 20)
                 .padding(.bottom, 6)
