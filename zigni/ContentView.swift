@@ -15,6 +15,8 @@ struct ContentView: View {
     @State private var showingEditor = false
     @State private var saveFailed = false
     @State private var scrolledID: Quote.ID?
+    @AppStorage("firstPassageHintSeen") private var firstPassageHintSeen = false
+    @State private var showFirstPassageHint = false
     @State private var hasLaunched = false
     @AppStorage("libraryLaunches") private var launches = 0
     @State private var memory: (id: UUID, passage: Passage)?
@@ -235,6 +237,7 @@ struct ContentView: View {
         .onAppear {
             guard !hasLaunched, !store.loadFailed else { return }
             hasLaunched = true
+            if !store.quotes.isEmpty { firstPassageHintSeen = true }
             launches += 1
             if launches.isMultiple(of: 3), let found = store.rediscover() {
                 memory = found
@@ -276,6 +279,7 @@ struct ContentView: View {
         }
         .fullScreenCover(isPresented: $showingEditor, onDismiss: saveDraft) {
             EditView(draft: $draft, isNewQuote: editingIsNew,
+                     showFirstPassageHint: editingIsNew && showFirstPassageHint,
                      canAdd: $editorCanAdd, addRequest: $addRequest)
                 .presentationBackground(bgColor)
         }
@@ -339,6 +343,8 @@ struct ContentView: View {
     // MARK: - Modo creación
 
     private func enterCreateMode() {
+        showFirstPassageHint = store.quotes.isEmpty && !firstPassageHintSeen
+        firstPassageHintSeen = true
         draft = Quote(passages: [])
         editorCanAdd = false
         draft.manualTitle = true
