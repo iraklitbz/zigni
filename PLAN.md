@@ -1,10 +1,36 @@
-# Zigni · Estado del proyecto al 22 de diciembre de 2026
+# Zigni · Estado del proyecto al 23 de diciembre de 2026
 
-## Para retomar
+## Para retomar en feature/astra
 
-**Rama activa `feature/front-page`** · Último commit al cierre `db77ade`. Hay cambios locales y archivos nuevos sin commit, incluidos el Worker y los recursos de dibujo. El Worker ya está desplegado. Revisar `git status --short` antes de cambiar de rama.
+La referencia actual es esta sección. Las notas del 22 quedan debajo como histórico, no como instrucciones de despliegue. Hay cambios sin commit y archivos nuevos: revisar `git status --short` antes de cambiar de rama. No reiniciar D1 ni borrar grabados para probar.
 
-**Siguiente prueba en iPhone** · [Dibujos automáticos](#dibujos-automáticos). Ejecutar con ⌘R y girar varios libros. La base de dibujos quedó vacía el 22 de diciembre y todos se crean de cero con `gpt-6.1-terra`. Falta ver en el teléfono los destellos de espera y juzgar la calidad del trazo.
+### Experiencia actual
+
+- Portada sin fondo de cabecera. Título serif, autor en bronce si se eligió una sugerencia y separador fino. Tinta azul en modo claro y bronce en oscuro. Mosaico local bajo el grabado y en dos o tres esquinas, con acentos azules estables por tarjeta. El destello de espera tarda tres segundos por vuelta y se atenúa en dos esquinas opuestas.
+- Editor con título de 21 pt y citas de 19 pt. Tocar el espacio libre bajo la última cita crea otra y coloca el cursor. Una cita activa vacía se descarta al salir. Mantener el botón + y los gestos de lectura, edición y ordenación.
+- Autocompletado bajo el título con indicador de libros, hasta cuatro resultados y autores. Espera 500 ms desde tres caracteres. Caché en memoria de 64 consultas, máximo 20 consultas nuevas por minuto y una petición por segundo a Open Library. Se puede escribir sin seleccionar nada.
+- Libro seleccionado: se guarda la obra, no solo el nombre. Al girar la tarjeta se usa su identificador de Open Library para recuperar la ficha, la sinopsis y el grabado. Dos obras homónimas con identificadores distintos no se fusionan.
+- Título libre nuevo: pluma y tintero locales, sin sinopsis, búsqueda al girar ni generación. «Es un autor» crea una tarjeta de autor con sus citas, sin biografía ni dibujo por ahora. Las fichas anteriores al selector conservan su ruta de consulta. Ver `Quote.swift` y `QuotesStore.swift` antes de tocar la migración o la fusión.
+
+### Sinopsis y dibujos
+
+- No traducir títulos ni citas personales. De momento la sinopsis se sirve en español. Tras la caché local, consultar primero D1 por obra. Si falta, buscar en Open Library y detectar el idioma del texto en el iPhone. Español con confianza suficiente se guarda directamente; para otros idiomas o detección dudosa, Terra traduce o conserva el original. Si no hay texto, Terra busca fuentes y redacta sin spoilers. Un fallo de red no equivale a una obra sin sinopsis.
+- Con la sesión personal de Debug, Terra prepara las sinopsis y Astra v6 dibuja con la sinopsis española. No iniciar un dibujo desde una ficha sin sinopsis. Sin autorización personal no se generan contenidos nuevos. Gemini v5 queda disponible como alternativa y Terra v4 como ruta heredada. Ver [configuración y recuperación](cloudflare/README.md).
+- Las ilustraciones se guardan por obra y versión como trazos, no como fotos. Al volver a primer plano se comprueban las solicitudes pendientes sin lanzar otra generación. No generar portadas en pruebas automatizadas: el usuario prueba girando las tarjetas.
+- Código principal: `EditView.swift` y `BookService.swift` para sugerencias; `SynopsisService.swift` y `SwipeableCard.swift` para el dorso; `ContentView.swift`, `RoseStudy.swift` y `CardView.swift` para recuperación y portada. Los archivos Swift están en `zigni/`.
+
+### Verificación y próximos pasos
+
+Compilación para simulador correcta. Pasaron 12 pruebas del Worker con modelos simulados. Las pruebas de núcleo Swift pasaron antes del último cambio de sinopsis. Migración 0004 aplicada y Worker desplegado. Se verificó la lectura remota de una sinopsis existente, no una generación real de Terra.
+
+1. Probar en iPhone una obra ya almacenada, otra con sinopsis inglesa y otra sin descripción. Comprobar enlaces, idioma del dibujo y reutilización al girar de nuevo. Probar también sin conexión y al volver de segundo plano.
+2. Verificar que un título libre muestra la pluma, que un autor no genera y que dos homónimos conservan sus autores y citas al reiniciar. Revisar la convivencia de tarjetas antiguas y selecciones nuevas del mismo libro.
+3. Más adelante, preferencias de sinopsis: automático según idioma del dispositivo, español, inglés u original. Antes, migrar la caché local y D1 para identificar cada versión por obra e idioma sin sobrescribir las españolas.
+4. Pendiente de diseño: biografías y grabados para autores. Explorar metadatos de ediciones, exportación de trazos y costes por obra. Antes de ampliar el catálogo, revisar permisos de almacenamiento y reutilización de cada proveedor. Sin suscripción nueva por ahora.
+
+---
+
+## Histórico del 22 de diciembre de 2026
 
 **Decisión de diseño validada en iPhone.** Mantener la apertura adaptativa. Una cita corta se despliega en su sitio y una larga sube para que se vea el principio. La tarjeta exterior conserva el hojeo horizontal con puntos dorados. Se descartaron el pliegue y el borde dentado.
 

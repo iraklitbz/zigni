@@ -128,7 +128,7 @@ private struct BookIntro: View {
     }
 }
 
-private struct BookshelfLoader: View {
+struct BookshelfLoader: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lifted: Int?
     private let heights: [CGFloat] = [19, 25, 22, 17]
@@ -168,6 +168,9 @@ struct ExpandedCardBack: View {
     private let closeButtonTop: CGFloat = 60
     var onWork: (BookInfo) -> Void = { _ in }
     let bookTitle: String
+    var choice: BookChoice? = nil
+    var isAuthor = false
+    var manualTitle = false
     let onDismiss: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -185,7 +188,16 @@ struct ExpandedCardBack: View {
         ZStack {
             cardBG.ignoresSafeArea()
 
-            if isLoading {
+            if isAuthor || manualTitle {
+                VStack(spacing: 12) {
+                    Text(bookTitle).font(.system(.title, design: .serif))
+                    if isAuthor {
+                        Text("AUTOR").font(.caption).tracking(2.5).foregroundStyle(titleColor)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(34)
+            } else if isLoading {
                 BookIntro(title: bookTitle)
                     .transition(.opacity)
             } else if let info = bookInfo {
@@ -224,11 +236,12 @@ struct ExpandedCardBack: View {
                 }
         )
         .task(id: attempt) {
+            guard !isAuthor, !manualTitle else { return }
             isLoading = true
             failed = false
             do {
-                let result = try await BookService.shared.fetch(title: bookTitle, refresh: attempt > 0)
-                if let result { onWork(result) }
+                let result = try await BookService.shared.fetch(title: bookTitle, choice: choice, refresh: attempt > 0)
+                if let result, !result.description.isEmpty { onWork(result) }
                 guard !Task.isCancelled else { return }
                 bookInfo = result
             } catch {
@@ -273,6 +286,14 @@ struct ExpandedCardBack: View {
                         .lineSpacing(6)
                         .padding(.top, 20)
                         .padding(.horizontal, 34)
+                }
+                if let sources = info.sources, !sources.isEmpty {
+                    ForEach(sources, id: \.self) { url in
+                        Link(url.host ?? "Fuente", destination: url)
+                            .font(.footnote)
+                            .foregroundStyle(titleColor)
+                            .padding(.horizontal, 34)
+                    }
                 }
                 if info.description.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {

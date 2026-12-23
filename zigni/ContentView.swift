@@ -21,19 +21,72 @@ struct ContentView: View {
     @State private var cardError = false
 
     // ── Flip / expansión del dorso ────────────────────────────────────
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var checkedArt: Set<String> = []
     @State private var loadingArt: Set<String> = []
     @State private var artRevision: [String: Int] = [:]
+
+    private var pendingKey: String {
+        "pendingDrawings." + RoseStudy.drawingVersion
+    }
+
+    private var pendingArt: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: pendingKey) as? [String: String] ?? [:] }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: pendingKey) }
+    }
+
+    private func refreshArt() async {
+        let titles = Set(store.quotes.filter { $0.kind == .book && !$0.usesQuill }.map(\.artKey))
+        var chosen: [String: String] = [:]
+        for card in store.quotes { chosen[card.artKey] = card.choice?.id }
+        pendingArt = pendingArt.filter { titles.contains($0.key) }
+        let pending = pendingArt
+        // Primero las solicitudes interrumpidas. Revisar fichas antiguas una vez por sesión.
+        var queue = Array(pending.keys) + Array(titles.subtracting(pending.keys).subtracting(checkedArt))
+        for delay in [0, 5, 15, 30, 60] {
+            guard !queue.isEmpty else { return }
+            if delay > 0 {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            }
+            for title in queue {
+                guard !Task.isCancelled else { return }
+                let id = pendingArt[title] ?? chosen[title]
+                if pendingArt[title] == nil {
+                    guard !checkedArt.contains(title), !BookEngraving.matches(title) || BookEngraving.isRose(title),
+                          await RoseStudy.load(title: title, workID: nil) == nil else { continue }
+                }
+                let workID: String?
+                if let id { workID = id }
+                else if BookEngraving.isRose(title) { workID = "OL8996439W" }
+                else { workID = await BookService.shared.cachedWorkID(title: title) }
+                guard let workID, !Task.isCancelled else { continue }
+                let revision = artRevision[title, default: 0]
+                // Sin BookInfo solo se permite GET, nunca generar otra ilustración.
+                let drawing = await RoseStudy.load(title: title, workID: workID)
+                guard !Task.isCancelled else { return }
+                checkedArt.insert(title)
+                if drawing != nil, revision == artRevision[title, default: 0] {
+                    pendingArt[title] = nil
+                    artRevision[title, default: 0] += 1
+                }
+            }
+            queue = pending.keys.filter { pendingArt[$0] != nil }
+        }
+    }
 
     private func requestArt(_ title: String, info: BookInfo) {
         let rose = BookEngraving.isRose(title)
         guard rose || !BookEngraving.matches(title),
               let id = rose ? "OL8996439W" : info.workID,
               loadingArt.insert(title).inserted else { return }
+        pendingArt[title] = id
+        let revision = artRevision[title, default: 0]
         // La descarga sobrevive al cierre de la ficha y al reciclado de la tarjeta.
         Task {
             defer { loadingArt.remove(title) }
             if await RoseStudy.load(title: title, workID: id, info: info) != nil {
-                artRevision[title, default: 0] += 1
+                pendingArt[title] = nil
+                if revision == artRevision[title, default: 0] { artRevision[title, default: 0] += 1 }
             }
         }
     }
@@ -68,8 +121,8 @@ struct ContentView: View {
                         CardView(
                             quote: quote,
                             showingBack: flippedCardID == quote.id,
-                            artRevision: artRevision[quote.bookTitle, default: 0],
-                            drawingArt: loadingArt.contains(quote.bookTitle),
+                            artRevision: artRevision[quote.artKey, default: 0],
+                            drawingArt: quote.kind == .book && loadingArt.contains(quote.artKey),
                             memory: memory?.id == quote.id ? memory?.passage : nil
                         ) {
                             draft = quote
@@ -100,7 +153,7 @@ struct ContentView: View {
                    let eq  = store.quotes.first(where: { $0.id == eid }) {
                     let expanded = expandedCardID == eid
                     let last = eid == store.index.cards.last?.id
-                    ExpandedCardBack(onWork: { requestArt(eq.bookTitle, info: $0) }, bookTitle: eq.bookTitle) {
+                    ExpandedCardBack(onWork: { requestArt(eq.artKey, info: $0) }, bookTitle: eq.bookTitle, choice: eq.choice, isAuthor: eq.kind == .author, manualTitle: eq.usesQuill) {
                         withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.42, bounce: 0.06)) {
                             flippedCardID  = nil
                             expandedCardID = nil
@@ -158,6 +211,10 @@ struct ContentView: View {
                 ContentUnavailableView("No se pudieron leer tus citas", systemImage: "book.closed",
                     description: Text("El archivo original se conserva. Vuelve a abrir la app para reintentar."))
             }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active, !store.loadFailed else { return }
+            await refreshArt()
         }
         .onAppear {
             guard !hasLaunched, !store.loadFailed else { return }
@@ -248,6 +305,7 @@ struct ContentView: View {
     private func enterCreateMode() {
         draft = Quote(passages: [])
         editorCanAdd = false
+        draft.manualTitle = true
         editingIsNew = true
         showingEditor = true
     }

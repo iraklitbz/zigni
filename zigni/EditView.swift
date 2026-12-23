@@ -19,6 +19,89 @@ struct EditView: View {
 
     @Binding var draft: Quote
     @FocusState private var titleFocused: Bool
+    @State private var suggestions: [BookChoice] = []
+    @State private var loadingQuery: String?
+    @State private var resultsFor = ""
+
+    private var titleQuery: String {
+        guard titleFocused else { return "" }
+        return draft.bookTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private func suggestTitles(_ query: String) async {
+        resultsFor = ""
+        guard query.count >= 3 else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(500))
+            var books: [BookChoice] = []
+            if draft.kind == .book, draft.choice == nil {
+                try Task.checkCancellation()
+                loadingQuery = query
+                defer { if loadingQuery == query { loadingQuery = nil } }
+                books = (try? await BookService.shared.suggestions(for: query)) ?? []
+            }
+            guard !Task.isCancelled, titleQuery == query else { return }
+            suggestions = books
+            resultsFor = query
+        } catch {
+            // Sin conexión el título sigue siendo editable.
+        }
+    }
+
+    private var suggestionList: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 0) {
+                ForEach(suggestions) { book in
+                    Button {
+                        draft.bookTitle = book.title
+                        draft.kind = .book
+                        draft.manualTitle = false
+                        draft.choice = book
+                        titleFocused = false
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(book.title)
+                                .font(.system(.body, design: .serif))
+                                .foregroundStyle(quoteColor)
+                                .lineLimit(2)
+                            Text(book.authors.isEmpty ? "Autor desconocido" : book.authors)
+                                .font(.subheadline)
+                                .foregroundStyle(titleColor)
+                                .lineLimit(2)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(titleColor.opacity(0.18))
+                }
+                Button {
+                    draft.choice = nil
+                    draft.manualTitle = true
+                    draft.kind = draft.kind == .book ? .author : .book
+                    if draft.kind == .author { titleFocused = false }
+                } label: {
+                    Label(draft.kind == .book ? "Es un autor" : "Es un libro",
+                          systemImage: draft.kind == .book ? "person" : "book.closed")
+                        .font(.subheadline)
+                        .foregroundStyle(titleColor)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 34)
+            .background(bgColor)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in
+            suggestionHeight = height
+        }
+        .frame(maxHeight: suggestionHeight > 0 ? suggestionHeight : 280)
+    }
+
+    @State private var suggestionHeight: CGFloat = 0
     @State private var expandedID: UUID?
     @State private var openingHeight: CGFloat?
     @State private var readingTarget: PassageReadingTarget?
@@ -157,6 +240,28 @@ struct EditView: View {
         }
     }
 
+    private func tapBelowPassages() {
+        guard selectedPassageIDs.isEmpty, drag == nil, pendingFocus == nil else { return }
+        if let id = expandedID {
+            guard focusedPassageID == id, !focusedPassageIsEmpty else {
+                dismissEditing()
+                return
+            }
+            openingHeight = nil
+            readingTarget = nil
+            expandedID = nil
+        }
+        titleFocused = false
+        appendPassage()
+    }
+
+    private func appendPassage() {
+        guard selectedPassageIDs.isEmpty, drag == nil, pendingFocus == nil else { return }
+        let passage = Passage()
+        pendingFocus = passage.id
+        draft.passages.append(passage)
+    }
+
     private func hideKeyboard() {
         autofocusID = nil
         titleFocused = false
@@ -207,18 +312,35 @@ struct EditView: View {
                     .onTapGesture { dismissEditing() }
 
                 // ── Campo: título del libro ───────────────────────────
-                TextField("TÍTULO DEL LIBRO", text: Binding(
-                    get: { draft.bookTitle.uppercased() },
-                    set: { draft.bookTitle = $0 }
+                TextField(draft.kind == .author ? "Nombre del autor" : "Título del libro", text: Binding(
+                    get: { draft.bookTitle },
+                    set: { value in
+                        if value != draft.bookTitle {
+                            draft.choice = nil
+                            draft.manualTitle = true
+                        }
+                        draft.bookTitle = value
+                    }
                 ), axis: .vertical)
                     .font(ReadingTheme.bookTitleFont)
-                    .tracking(1.7)
+                    .tracking(0.35)
                     .lineSpacing(4)
-                    .textInputAutocapitalization(.characters)
+                    .textInputAutocapitalization(.sentences)
                     .lineLimit(1...3)
                     .foregroundStyle(titleFocused ? quoteColor : titleColor)
                     .tint(titleColor)
                     .focused($titleFocused)
+                    .padding(.trailing, titleFocused ? 28 : 0)
+                    .overlay(alignment: .trailing) {
+                        if titleFocused, loadingQuery == titleQuery {
+                            BookshelfLoader()
+                                .scaleEffect(0.58)
+                                .frame(width: 20, height: 20)
+                                .accessibilityLabel("Buscando libros")
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .task(id: [titleQuery, draft.kind.rawValue, draft.choice?.id ?? ""]) { await suggestTitles(titleQuery) }
                     .disabled(drag != nil || !selectedPassageIDs.isEmpty)
                     .overlay {
                         if drag != nil || expandedID != nil { Color.clear.contentShape(Rectangle()).onTapGesture { dismissEditing() } }
@@ -234,33 +356,38 @@ struct EditView: View {
 
                 // ── Pasajes ───────────────────────────────────────────
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        let nextToExpanded = expandedID.flatMap { id in
-                            draft.passages.drop(while: { $0.id != id }).dropFirst().first?.id
-                        }
-                        ForEach($draft.passages) { $passage in
-                            passageRow(passage: passage, text: $passage.text)
-                                .overlay(alignment: .top) {
-                                    if passage.id != draft.passages.first?.id {
-                                        let hidden = passage.id == expandedID || passage.id == nextToExpanded || drag != nil
-                                        Rectangle()
-                                            .fill(titleColor.opacity(0.26))
-                                            .frame(height: 0.5)
-                                            .padding(.horizontal, 34)
-                                            .opacity(hidden ? 0 : 1)
-                                            .animation(.easeOut(duration: 0.18), value: hidden)
-                                            .allowsHitTesting(false)
+                    VStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            let nextToExpanded = expandedID.flatMap { id in
+                                draft.passages.drop(while: { $0.id != id }).dropFirst().first?.id
+                            }
+                            ForEach($draft.passages) { $passage in
+                                passageRow(passage: passage, text: $passage.text)
+                                    .overlay(alignment: .top) {
+                                        if passage.id != draft.passages.first?.id {
+                                            let hidden = passage.id == expandedID || passage.id == nextToExpanded || drag != nil
+                                            Rectangle()
+                                                .fill(titleColor.opacity(0.26))
+                                                .frame(height: 0.5)
+                                                .padding(.horizontal, 34)
+                                                .opacity(hidden ? 0 : 1)
+                                                .animation(.easeOut(duration: 0.18), value: hidden)
+                                                .allowsHitTesting(false)
+                                        }
                                     }
-                                }
-                                .zIndex(drag?.id == passage.id ? 1 : 0)
-                                .id(passage.id)
+                                    .zIndex(drag?.id == passage.id ? 1 : 0)
+                                    .id(passage.id)
+                            }
                         }
+                        .scrollTargetLayout()
+                        // El espacio libre queda debajo de la lista, sin estirar las filas.
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                        Color.clear
+                            .frame(maxWidth: .infinity, minHeight: keyboardVisible ? 44 : 120)
+                            .contentShape(Rectangle())
+                            .onTapGesture { tapBelowPassages() }
                     }
-                    .scrollTargetLayout()
-                    // El espacio libre queda debajo de la lista, sin estirar las filas.
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
-                    .padding(.bottom, keyboardVisible ? 24 : 120)
                     .frame(minHeight: viewportHeight, alignment: .top)
                     .background(Color.clear.contentShape(Rectangle()).onTapGesture { dismissEditing() })
                 }
@@ -302,6 +429,12 @@ struct EditView: View {
                         pendingFocus = nil
                         autofocusID = id
                         expandedID = id
+                    }
+                }
+
+                .overlay(alignment: .top) {
+                    if titleFocused, resultsFor == titleQuery, !resultsFor.isEmpty {
+                        suggestionList
                     }
                 }
 
@@ -405,10 +538,8 @@ struct EditView: View {
         .onChange(of: addRequest, initial: true) { _, requested in
             guard requested else { return }
             addRequest = false
-            guard selectedPassageIDs.isEmpty, drag == nil, !passageActionsBlocked, pendingFocus == nil else { return }
-            let newPassage = Passage()
-            draft.passages.append(newPassage)
-            pendingFocus = newPassage.id
+            guard !passageActionsBlocked else { return }
+            appendPassage()
         }
         .overlay(alignment: .bottom) {
             if !selectedPassageIDs.isEmpty {

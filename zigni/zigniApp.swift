@@ -9,11 +9,9 @@ import SwiftUI
 
 @main
 struct zigniApp: App {
-    #if DEBUG
     init() {
-        _ = RoseStudy.testingGemini
+        BookService.shared.summaries = SynopsisService(token: RoseStudy.personalToken)
     }
-    #endif
 
     var body: some Scene {
         WindowGroup {

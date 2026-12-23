@@ -17,7 +17,7 @@ struct QuotesStore {
             let saved = try JSONDecoder().decode([Quote].self, from: Data(contentsOf: saveURL))
             var positions: [String: Int] = [:]
             for card in saved {
-                let key = Self.titleKey(card.bookTitle)
+                let key = Self.identity(card)
                 if let position = positions[key] {
                     Self.merge(card, into: &quotes[position], preferIncoming: false)
                 } else {
@@ -33,8 +33,11 @@ struct QuotesStore {
         index = BookIndex(quotes)
     }
 
-    private static func titleKey(_ title: String) -> String {
-        title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+    private static func identity(_ card: Quote) -> String {
+        if let choice = card.choice { return "work:" + choice.id }
+        let name = card.bookTitle.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+        let namespace = card.usesQuill ? "manual" : card.kind.rawValue
+        return name.isEmpty ? "" : namespace + ":" + name
     }
 
     private static func merge(_ incoming: Quote, into book: inout Quote, preferIncoming: Bool) {
@@ -58,9 +61,9 @@ struct QuotesStore {
 
         var next = quotes
         let empty = card.bookTitle.isEmpty && card.passages.isEmpty
-        let key = Self.titleKey(card.bookTitle)
+        let key = Self.identity(card)
         if !key.isEmpty, let target = next.firstIndex(where: {
-            $0.id != card.id && Self.titleKey($0.bookTitle) == key
+            $0.id != card.id && Self.identity($0) == key
         }) {
             var existing = next.remove(at: target)
             next.removeAll { $0.id == card.id }
@@ -97,8 +100,8 @@ struct QuotesStore {
 
     mutating func restoreCard(_ card: Quote) throws {
         guard !quotes.contains(where: { $0.id == card.id }) else { return }
-        let key = Self.titleKey(card.bookTitle)
-        if !key.isEmpty && quotes.contains(where: { Self.titleKey($0.bookTitle) == key }) {
+        let key = Self.identity(card)
+        if !key.isEmpty && quotes.contains(where: { Self.identity($0) == key }) {
             try commit(card)
             return
         }
