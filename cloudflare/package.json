@@ -12,7 +12,8 @@
     "test": "node --test",
     "deploy": "wrangler deploy --config wrangler.remote.json",
     "verify": "node scripts/verify.js",
-    "predeploy": "npm run verify"
+    "predeploy": "npm run verify",
+    "banana": "node --env-file=../../.env.local scripts/preview-banana.js"
   },
   "devDependencies": {
     "wrangler": "^4.44.0"

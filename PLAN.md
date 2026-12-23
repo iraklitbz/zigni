@@ -4,7 +4,7 @@
 
 **Rama activa `feature/front-page`** · Último commit al cierre `db77ade`. Hay cambios locales y archivos nuevos sin commit, incluidos el Worker y los recursos de dibujo. El Worker ya está desplegado. Revisar `git status --short` antes de cambiar de rama.
 
-**Siguiente prueba en iPhone** · [Grabados automáticos](#grabados-automáticos). Probar *1984* y *Stoner* desde Xcode con el catálogo 3. Se retiraron los dos grabados de Cloudflare. Falta confirmar la limpieza en el teléfono y evaluar qué elige el modelo. Reservar la primera generación para la prueba del usuario.
+**Siguiente prueba en iPhone** · [Dibujos automáticos](#dibujos-automáticos). Ejecutar con ⌘R y girar varios libros. La base de dibujos quedó vacía el 22 de diciembre y todos se crean de cero con `gpt-6.1-terra`. Falta ver en el teléfono los destellos de espera y juzgar la calidad del trazo.
 
 **Decisión de diseño validada en iPhone.** Mantener la apertura adaptativa. Una cita corta se despliega en su sitio y una larga sube para que se vea el principio. La tarjeta exterior conserva el hojeo horizontal con puntos dorados. Se descartaron el pliegue y el borde dentado.
 
@@ -81,7 +81,9 @@ Rutas relativas a `zigni/`. El proyecto de Xcode sincroniza esta carpeta. El mí
 | `zigniApp.swift`, `ContentView.swift` | Arranque, carrusel, presentación del editor, selección de tarjeta, reencuentro, eliminación y recuperación. |
 | `ReadingTheme.swift` | Paleta compartida de SwiftUI y UIKit y hoja de ajustes. |
 | `LibraryCarousel.swift`, `LibraryLayout.swift` | Scroll vertical libre con el pie integrado en la última tarjeta. Solo los libros forman parte del índice. |
-| `CardView.swift` | Composición, orden de lectura y paginación horizontal. |
+| `CardView.swift` | Composición, orden de lectura, paginación horizontal y dibujo de fondo. |
+| `SparkleLoader.swift` | Destellos dorados mientras se crea un dibujo. Quedan fijos con «Reducir movimiento». |
+| `RoseStudy.swift`, `QuixoteEngraving.swift` | Descarga, copia local y trazado animado de los dibujos. Molinos del Quijote en código. |
 | `SwipeableCard.swift` | Giro 3D del libro, detección de la zona de giro, espera, errores y ficha expandida. |
 | `CardTypeface.swift` | Busca la fuente registrada, incluida o guardada en Application Support. Si falta, la descarga de Google Fonts en GitHub. Hay fuentes del sistema de reserva. |
 | `BookIndex.swift`, `BookIndexView.swift` | Orden alfabético español, iniciales, navegación táctil y accesibilidad. |
@@ -118,9 +120,9 @@ Al confirmar el giro, se ocultan el índice y el botón +. La consulta comienza 
 - El archivo local es `Documents/zigni_quotes.json`. La escritura es atómica. Un archivo ausente carga ejemplos, una lista vacía se respeta y un archivo ilegible bloquea la escritura. Evitar reinstalar la app para depurar si contiene citas reales.
 - Al crear, los títulos iguales tras recortar espacios y comparar sin distinguir mayúsculas se agrupan. Las citas sin título quedan separadas. Renombrar una tarjeta existente no fusiona libros. Los homónimos siguen siendo un caso pendiente.
 - El dorso usa el título local, autoría, sinopsis y portada mediana. Se conserva el primer bloque no vacío entre líneas de guiones y se interpreta el Markdown en línea. El primer bloque puede estar en otro idioma.
-- La primera consulta requiere búsqueda y ficha de obra, más la imagen si existe. La búsqueda compara también títulos de ediciones y usa el número de ediciones para distinguir duplicados del mismo autor. Si falta texto se prueban una obra alternativa y una edición cuando existen. Para *El nombre de la rosa* también se consulta la ficha canónica si hace falta. «Volver a buscar sinopsis» omite la caché. Las fichas antiguas sin texto se revisan al abrirlas. Si sigue faltando, se reintenta tras 24 horas. La caché de `Library/Caches/ZigniBooks-v1` guarda la ficha por título normalizado y la portada por URL. Se reutilizan 30 días. Si la actualización falla, se intenta recuperar la copia anterior. Una búsqueda sin coincidencias o una portada con HTTP 404 sin copia previa se recuerdan 24 horas. Los fallos de red no se guardan como resultados negativos.
+- La primera consulta requiere búsqueda y ficha de obra, más la imagen si existe. Se usa la búsqueda general (`q`) con diez resultados, porque la búsqueda por título omite obras catalogadas en su idioma original. Entre las coincidencias de título, incluidas las de ediciones, se elige la primera que tenga al menos una cuarta parte de las ediciones de la más editada. Así *El señor de los anillos* resuelve a Tolkien y no a un homónimo de una sola edición. Si falta texto se prueban una obra alternativa y una edición cuando existen. Para *El nombre de la rosa* también se consulta la ficha canónica si hace falta. «Volver a buscar sinopsis» omite la caché. Las fichas antiguas sin texto se revisan al abrirlas. Si sigue faltando, se reintenta tras 24 horas. La caché de `Library/Caches/ZigniBooks-v1` guarda la ficha por título normalizado y la portada por URL. Se reutilizan 30 días. Si la actualización falla, se intenta recuperar la copia anterior. Una búsqueda sin coincidencias o una portada con HTTP 404 sin copia previa se recuerdan 24 horas. Los fallos de red no se guardan como resultados negativos.
 - Límite local de 50 MiB de datos. Se descartan los archivos más antiguos. iOS puede liberar la caché. Cada dispositivo conserva su propia copia. Los grabados también se comparten mediante Cloudflare D1.
-- Open Library busca por título con preferencia por español. Usa la obra para obtener la descripción y una portada alternativa. Distingue ausencia de resultados, error de red y falta de sinopsis. La selección automática puede equivocarse con títulos ambiguos.
+- Open Library prefiere ediciones en español, pero la mayoría de las sinopsis llegan en inglés o francés. Usa la obra para obtener la descripción y una portada alternativa. Distingue ausencia de resultados, error de red y falta de sinopsis. La selección automática puede equivocarse con títulos ambiguos.
 
 ## Verificación
 
@@ -133,7 +135,7 @@ swiftc zigni/{Quote,QuotesStore,BookService,BookCache,PassageReorder,PassageRead
 
 La salida esperada es `Core checks passed`. Las pruebas usan un archivo temporal y respuestas simuladas. Cubren guardado, agrupación, borrado y recuperación, protección ante datos dañados, reencuentro, índice, reordenación con alturas distintas y cancelación, cinco casos de apertura adaptativa y lectura de una respuesta de Open Library.
 
-Al cierre pasaron las pruebas Swift, las tres pruebas del Worker y la compilación para simulador. Se pueden repetir sin consumir saldo con las dos líneas anteriores y estos comandos.
+Al cierre pasaron las pruebas Swift, las cuatro pruebas del Worker y la compilación para simulador. Se pueden repetir sin consumir saldo con las dos líneas anteriores y estos comandos.
 
 ```sh
 (cd cloudflare && npm test)
@@ -155,35 +157,56 @@ En la grabación original de Zigni, desde el segundo 6, la cita salta al final y
 - [ ] Descarga inicial de ambas fuentes y reapertura sin red. Valorar incluir los archivos y sus licencias en la app.
 - [ ] Open Library con títulos españoles, homónimos, conexión lenta, sin cobertura y reintento.
 
-## Grabados automáticos
-
-### Qué probar primero
-
-1. Ejecutar `zigni` en Debug desde Xcode con ⌘R y el iPhone seleccionado. Conservar la instalación y las citas. La primera carga de grabados limpia las copias retiradas por huella y URL. Comprobar que desaparecieron las mariposas de *1984* y el árbol de *Stoner*.
-2. Girar *1984* deslizando sobre el espacio libre. Revisar que la ficha sea de George Orwell y anotar si trae sinopsis. Volver a la tarjeta antes de que termine el dibujo. Mantener la app activa. El grabado debe trazarse al llegar.
-3. Repetir con *Stoner* de John Williams. Esta vez esperar en la ficha y comprobar la animación al volver. Valorar si el motivo se reconoce, si pertenece a la historia y si deja leer la cita.
-4. Repetir ambos giros y reabrir sin conexión. Comprobar que el dibujo persiste aunque la ficha no tenga red. Alternar citas cortas y largas, modo día y noche y Reducir movimiento.
-5. Si falta un dibujo, consultar [diagnóstico del Worker](cloudflare/README.md#diagnóstico-de-la-prueba). Evitar borrar toda la caché o reinstalar. Un dibujo satisfactorio debe reutilizarse en el siguiente giro.
-
-### Estado al cierre del 22 de diciembre
-
-| Obra | Identificador | Estado comprobado |
-| --- | --- | --- |
-| *1984* | `OL1168083W` | Grabado v2 eliminado de D1. GET 404. Pendiente de nueva prueba. |
-| *Stoner* | `OL3511459W` | Grabado v2 eliminado de D1. GET 404. Pendiente de nueva prueba. |
-| *Cien años de soledad* | `OL274505W` | Mariposas en vuelo, v2 conservada. GET 200. |
-| *El Principito* | `OL34766796W` | Rosa y asteroide, v2 conservada. |
-| *El nombre de la rosa* | `OL8996439W` | Grabado remoto v1 y copia de respaldo incluida en la app. |
-| *Don Quijote* | Local | Molinos dibujados en Swift, sin petición de generación. |
+## Dibujos automáticos
 
 ### Cómo funciona
 
-- `CardView.swift` mantiene el grabado centrado detrás de la cita sin capturar gestos. `QuixoteEngraving.swift` y `RoseStudy.swift` dibujan contornos y sombras con SwiftUI y Core Graphics. Al volver del giro hay una pausa de 0,23 s y un trazado de 2,4 s. Reducir movimiento muestra el resultado directamente.
-- `SwipeableCard.swift` obtiene la ficha de `BookService.swift`. `ContentView.swift` inicia la descarga independiente del cierre del dorso. La generación requiere una coincidencia de catálogo y autorización personal. La biblioteca y el cambio de cita solo necesitan la copia local.
-- El primer experimento pedía coordenadas al modelo y producía formas confusas. La segunda versión delegó las curvas en código, pero siete motivos y solo título y autor daban asociaciones débiles. El catálogo 3 añade sinopsis, trece motivos y la opción de descartar propuestas. La versión de almacenamiento sigue siendo v2. Los aciertos de caché se conservan.
-- El objetivo es que la elección sea automática. Evitar asignar dibujos a títulos concretos para superar las pruebas. Si los resultados siguen siendo débiles, comparar la ficha identificada, el contexto disponible y los motivos que faltan antes de cambiar el razonamiento o el modelo. Aumentar el tiempo de razonamiento queda como experimento pendiente.
+1. Al girar la tarjeta, `BookService.swift` identifica la obra y muestra portada, autor y sinopsis. Sin giro no se busca ni se gasta.
+2. `ContentView.swift` pide el dibujo con esa ficha. `RoseStudy.swift` mira la copia del teléfono, después la compartida en Cloudflare y, si no existe, solicita uno nuevo.
+3. El Worker envía título, autor y sinopsis a `gpt-6.1-terra`. El modelo elige dos o tres objetos de la historia y escribe los trazos en SVG, con contorno y sombreado. `cloudflare/src/paths.js` los convierte en líneas y curvas. No se generan imágenes.
+4. Mientras tanto la tarjeta muestra destellos. El trazado animado comienza al volver o al recibir el dibujo. El siguiente giro reutiliza el guardado.
+
+*Don Quijote* conserva los molinos dibujados en Swift. *El nombre de la rosa* muestra el dibujo incluido en la app hasta recibir el nuevo.
+
+### Decisiones
+
+- Trazos por código, sin PNG ni JPG. Se probó un modelo de imagen y se descartó.
+- Sin catálogo cerrado de motivos. Con trece piezas programadas el trazo era fino, pero la elección fallaba: *El señor de los anillos* recibía una llave porque no había anillo. `cloudflare/src/engraving.js` queda sin uso, como referencia.
+- Modelo elegido tras comparar ocho libros con el mismo prompt. Costes calculados con los tokens de la prueba y las tarifas consultadas el 22 de diciembre.
+
+| Modelo | Trazo | Coste aproximado por dibujo | Tiempo |
+| --- | --- | --- | --- |
+| `gpt-6-luna` | Torpe | 0,1 centavos de dólar | 13-16 s |
+| `gpt-6.1-terra` | Bueno, en uso | 1 centavo de dólar | 24-29 s |
+| `gpt-6-astra` | El mejor | 9 centavos de dólar | 32-44 s |
+
+- Evitar asignar dibujos a títulos concretos para superar las pruebas. Las mejoras van en el prompt o en el modelo.
+
+### Límites conocidos
+
+- Crear dibujos exige abrir la app con ⌘R. Desde el icono solo se leen los existentes.
+- No hay límite diario durante las pruebas. Para volver a ponerlo, definir `DAILY_LIMIT` en el Worker.
+- Algunos trazos salen raros. En la muestra, la caracola de *El señor de las moscas* parecía un insecto.
+- Si la creación falla, la tarjeta queda sin dibujo y sin aviso. La consola de Xcode muestra `Grabado: error HTTP`.
+- *Crimen y castigo* no encuentra sinopsis porque su obra principal figura como «El crimen y el castigo».
+- Un título compartido por varias obras puede resolver a otra. «Reina roja» dio la de Victoria Aveyard en una prueba.
+
+### Comprobado y pendiente
+
+- [x] Once títulos con el buscador actual: once autores correctos y diez sinopsis.
+- [x] Crear tarjeta, girar y dibujar en simulador, con `gpt-6-luna`.
+- [ ] El mismo recorrido con Terra y los destellos, en iPhone.
+- [ ] Volver antes de que termine, reabrir sin conexión, modo día y «Reducir movimiento».
+
+### Volver a empezar los dibujos
+
+Vaciar `book_illustrations` en D1 y cambiar el prefijo `store` en `RoseStudy.load`. Sin lo segundo, el iPhone sigue mostrando sus copias.
 
 ## Ideas sin priorizar
+
+Sinopsis breves en español y sin destripes, redactadas por el modelo barato a partir del texto encontrado. Probado con 24 títulos, 22 con resultado, y retirado sin integrar. Alternativas consultadas: Google Books requiere clave y sin ella devolvió error de cuota. ISBNdb es de pago y su cobertura en español está sin confirmar. Wikipedia tiende a describir la obra y puede destripar.
+
+Permitir elegir otra edición u obra desde el dorso y avisar cuando falle un dibujo.
 
 Autocompletar títulos, buscar dentro de las citas, limpiar saltos de línea del escáner, añadir número de página, vista compacta mediante pellizco, widget, sincronización con iCloud y exportación de la biblioteca. Estas ideas quedan abiertas para futuras sesiones.
 

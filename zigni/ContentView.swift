@@ -71,6 +71,7 @@ struct ContentView: View {
                             quote: quote,
                             showingBack: flippedCardID == quote.id,
                             artRevision: artRevision[quote.bookTitle, default: 0],
+                            drawingArt: loadingArt.contains(quote.bookTitle),
                             fontReady: fontReady,
                             titleReady: titleReady,
                             memory: memory?.id == quote.id ? memory?.passage : nil

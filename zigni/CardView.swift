@@ -17,6 +17,8 @@ struct CardView: View {
     let quote: Quote
     var showingBack = false
     var artRevision = 0
+    var drawingArt = false
+    @State private var showsDrawing = false
     @State private var downloadedRose: RoseStudy?
     @State private var artTitle = ""
     @State private var drawingProgress: CGFloat = 1
@@ -146,11 +148,11 @@ struct CardView: View {
             }
         }
         .task(id: [title, String(artRevision)]) {
-            guard art == nil else { return }
+            guard art == nil || artRevision > 0 else { return }
             if let drawing = await RoseStudy.load(title: title, workID: nil), !Task.isCancelled {
                 artTitle = title
                 downloadedRose = drawing
-                if !showingBack && artRevision > 0 && !illustrated { traceRequest += 1 }
+                if !showingBack && artRevision > 0 { traceRequest += 1 }
             }
         }
         .onChange(of: showingBack) { _, back in
@@ -169,7 +171,20 @@ struct CardView: View {
                 BookEngraving(title: title, rose: art, progress: drawingProgress)
                     .aspectRatio(360.0 / 236.0, contentMode: .fit)
                     .padding(.horizontal, 12)
+            } else if showsDrawing {
+                EngravingLoader()
+                    .aspectRatio(360.0 / 236.0, contentMode: .fit)
+                    .padding(.horizontal, 12)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
             }
+        }
+        .task(id: drawingArt) {
+            // Un dibujo ya guardado llega antes de que aparezca el aviso.
+            if drawingArt {
+                do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            }
+            withAnimation(.easeInOut(duration: 0.3)) { showsDrawing = drawingArt }
         }
         .background(cardBG)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
