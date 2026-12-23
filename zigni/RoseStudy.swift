@@ -33,6 +33,12 @@ struct RoseStudy: Codable {
         }
     }
 
+    static let abbey: RoseStudy? = {
+        guard let url = Bundle.main.url(forResource: "AbbeyStudy", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }()
+
     static let zweig: RoseStudy? = {
         guard let url = Bundle.main.url(forResource: "ZweigStudy", withExtension: "json"),
               let data = try? Data(contentsOf: url) else { return nil }
@@ -131,20 +137,36 @@ extension RoseStudy {
 
     static var testingAstra: Bool { personalToken?.isEmpty == false }
 
-    static var drawingVersion: String { testingAstra ? "v6" : "v4" }
+    static var drawingVersion: String { testingAstra ? "v8" : "v4" }
 
     static func load(title: String, workID: String?, info: BookInfo? = nil) async -> RoseStudy? {
         await cleanup.value
         let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let trials = ["don quijote de la mancha": "OL503666W", "don quijote": "OL503666W",
+                      "la comunidad del anillo": "OL27513W", "comunidad del anillo": "OL27513W",
+                      "romeo y julieta": "OL362427W", "sapiens": "OL17075811W",
+                      "el guerrero pacífico": "OL40816W", "el guerrero pacifico": "OL40816W",
+                      "way of the peaceful warrior": "OL40816W", "cien años de soledad": "OL274505W", "el nombre de la rosa": "OL8996439W",
+                      "el conde de montecristo": "OL36287W", "el conde de monte cristo": "OL36287W"]
+        let minimalIDs = ["OL40816W", "OL8996439W", "OL27513W", "OL362427W", "OL258963W", "OL17075811W", "OL503666W"]
+        let ids = Set(trials.values).union(minimalIDs)
+        let pilotID = trials[normalized] ?? ids.first { normalized == "work:" + $0.lowercased() }
+        let pilot = testingAstra && pilotID != nil
+        let minimal = minimalIDs.contains(pilotID ?? "")
         let revision = drawingVersion
         // Cambiar el prefijo descarta todas las copias guardadas en el dispositivo.
         let store = "drawing2:"
         let key = store + revision + ":" + normalized
-        let entry = await disk.read(key)
-        if let entry, let art = try? JSONDecoder().decode(Self.self, from: entry.data) {
-            return art
+        let revisions = testingAstra ? (pilot ? (minimal ? ["v8"] : ["v8", "v7"]) : ["v8", "v6"]) : [revision]
+        for cachedVersion in revisions {
+            if let entry = await disk.read(store + cachedVersion + ":" + normalized),
+               let art = try? JSONDecoder().decode(Self.self, from: entry.data) {
+                return art
+            }
         }
-        guard let workID, workID.range(of: #"^OL[0-9]{1,16}W$"#, options: .regularExpression) != nil,
+        guard let requestedID = workID else { return nil }
+        let workID = pilot && !minimalIDs.contains(requestedID) ? (pilotID ?? requestedID) : requestedID
+        guard workID.range(of: #"^OL[0-9]{1,16}W$"#, options: .regularExpression) != nil,
               let url = URL(string: "https://zigni-api.iraklitbz.workers.dev/api/books/\(workID)/illustration") else { return nil }
         let remoteKey = store + url.absoluteString + ":" + revision
         let catalog = workID == "OL27448W" ? "6" : "5"
@@ -182,6 +204,9 @@ extension RoseStudy {
                 ])
                 let (reply, result) = try await URLSession.shared.data(for: post)
                 let status = (result as? HTTPURLResponse)?.statusCode
+                #if DEBUG
+                if testingAstra, status == 200 { print("Grabado", revision, String(decoding: reply, as: UTF8.self)) }
+                #endif
                 if status == 422 {
                     await disk.write(Data(), for: declined)
                     return nil
@@ -199,7 +224,15 @@ extension RoseStudy {
                     if (response as? HTTPURLResponse)?.statusCode != 404 { break }
                 }
             }
-            guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 100_000 else { return nil }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            if testingAstra && (try? JSONDecoder().decode(Self.self, from: data)) == nil {
+                guard data.count <= 2_000_000 else { return nil }
+                let payload = data
+                data = try await Task.detached(priority: .userInitiated) {
+                    try EngravingTrace.convert(payload)
+                }.value
+            }
+            guard data.count <= 100_000 else { return nil }
             let art = try JSONDecoder().decode(Self.self, from: data)
             await disk.write(data, for: remoteKey)
             await disk.write(data, for: key)
@@ -227,6 +260,9 @@ extension CGContext {
 extension Quote {
     var specialEngraving: RoseStudy? {
         guard kind == .book, !usesQuill else { return nil }
+        if choice?.id == "OL8996439W" || BookEngraving.isRose(bookTitle) {
+            return RoseStudy.abbey
+        }
         let known = ["OL28388W", "OL34765241W", "OL37475695W"].contains(choice?.id ?? "")
         let titleMatches = bookTitle.localizedCaseInsensitiveCompare("Momentos estelares de la humanidad") == .orderedSame
         guard known || (titleMatches && (choice == nil || choice?.authors.localizedCaseInsensitiveContains("Stefan Zweig") == true)) else { return nil }

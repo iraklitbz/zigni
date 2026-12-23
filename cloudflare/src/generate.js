@@ -1,3 +1,4 @@
+import { engravingV7 } from "./engraving-v7.js";
 import { geminiDrawing, GeminiError } from "./gemini.js";
 import { addPath } from "./paths.js";
 const rose = "OL8996439W";
@@ -6,7 +7,7 @@ const object = properties => ({
 });
 export function version(request) {
   const v = new URL(request.url).searchParams.get("v");
-  return v === "6" ? 6 : v === "5" ? 5 : 4;
+  return v === "8" ? 8 : v === "7" ? 7 : v === "6" ? 6 : v === "5" ? 5 : 4;
 }
 const strokes = { type: "array", items: { type: "string" } };
 const schema = object({ scene: { type: "string" }, contour: strokes, shading: strokes });
@@ -60,8 +61,15 @@ export async function generate(request, env, work) {
   if (!allowed)
     return fail(401, "Unauthorized");
   if (version(request) === 5 && !env.GEMINI_API_KEY) return fail(503, "Gemini unavailable");
+  if (version(request) === 8 && !env.OPENAI_API_KEY) return fail(503, "OpenAI unavailable");
+  if (version(request) === 7 && (!["OL274505W", "OL8996439W", "OL36287W"].includes(work) || !env.OPENAI_API_KEY))
+    return fail(403, "Not in v7 pilot");
   const db = env.DB;
-  const cached = await db.prepare("SELECT 1 FROM book_illustrations WHERE work_id=? AND version=?").bind(work, version(request)).first();
+  const existing = () => db.prepare(version(request) === 8
+    ? "SELECT 1 FROM book_illustrations WHERE work_id=? AND version BETWEEN 4 AND ? LIMIT 1"
+    : "SELECT 1 FROM book_illustrations WHERE work_id=? AND version=?"
+  ).bind(work, version(request)).first();
+  const cached = await existing();
   if (cached) return Response.json({ cached: true });
   let book = { title: "El nombre de la rosa", authors: "Umberto Eco" };
   if (work !== rose) {
@@ -78,7 +86,7 @@ export async function generate(request, env, work) {
   const unlock = db.prepare("DELETE FROM illustration_jobs WHERE work_id=? AND started_at=?").bind(work, started);
   let stage = "cache";
   try {
-    if (await db.prepare("SELECT 1 FROM book_illustrations WHERE work_id=? AND version=?").bind(work, version(request)).first())
+    if (await existing())
       return Response.json({ cached: true });
     // Sin DAILY_LIMIT no hay tope. El contador se conserva para vigilar el gasto.
     const limit = Number(env.DAILY_LIMIT) || Number.MAX_SAFE_INTEGER;
@@ -88,6 +96,17 @@ export async function generate(request, env, work) {
     if (!budget.meta.changes) return fail(429, "Daily limit");
     stage = "model";
     const v = version(request);
+    if (v === 7 || v === 8) {
+      const result = await engravingV7(book, env.OPENAI_API_KEY);
+      if (result instanceof Response) return result;
+      stage = "storage";
+      await db.batch([
+        db.prepare("INSERT OR IGNORE INTO books(work_id,title,authors) VALUES(?,?,?)").bind(work, book.title, book.authors),
+        db.prepare("INSERT INTO book_illustrations(work_id,version,drawing) VALUES(?,?,?)")
+          .bind(work, v, JSON.stringify(result.drawing)),
+      ]);
+      return Response.json({cached:false, model:result.drawing.source, usage:result.usage});
+    }
     const result = v === 5
       ? await geminiDrawing(book, env.GEMINI_API_KEY)
       : await openaiDrawing(book, env, v === 6 ? "gpt-6.3-astra" : "gpt-6.1-terra");
