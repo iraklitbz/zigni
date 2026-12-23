@@ -53,6 +53,7 @@ struct CardView: View {
     @State private var pageProgress: CGFloat = 0
     @State private var centered = false
     @State private var scrolling = false
+    @State private var favoriteReveal: CGFloat = 1
 
     private var pages: [Passage] {
         guard let first = memory ?? quote.coverPassage else { return [] }
@@ -63,14 +64,15 @@ struct CardView: View {
         let items = pages
         let title = quote.bookTitle
         let art = artTitle == title ? downloadedRose : nil
-        let illustrated = art != nil || BookEngraving.matches(title)
+        let hideBundledRose = RoseStudy.testingGemini && BookEngraving.isRose(title)
+        let illustrated = art != nil || (!hideBundledRose && BookEngraving.matches(title))
         VStack(alignment: .leading, spacing: 0) {
             // ── Título del libro ──────────────────────────────
             Text(quote.bookTitle.isEmpty ? "título del libro" : quote.bookTitle)
                 .font(titleReady
-                    ? .custom(CardTypeface.title.name, size: 12, relativeTo: .caption).weight(.medium)
-                    : .system(size: 12, weight: .medium))
-                .tracking(2.4)
+                    ? .custom(CardTypeface.title.name, size: 15, relativeTo: .subheadline).weight(.medium)
+                    : .system(size: 15, weight: .medium))
+                .tracking(1.7)
                 .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
                 .textCase(.uppercase)
@@ -166,17 +168,23 @@ struct CardView: View {
             withAnimation(.easeInOut(duration: 2.4)) { drawingProgress = 1 }
         }
         .coordinateSpace(name: "cardFace")
+        .onChange(of: quote.featuredPassageID) { _, favorite in
+            visibleID = items.first?.id
+            guard favorite != nil, !reduceMotion else { favoriteReveal = 1; return }
+            withTransaction(Transaction(animation: nil)) { favoriteReveal = 0 }
+            withAnimation(.easeInOut(duration: 0.95).delay(0.08)) { favoriteReveal = 1 }
+        }
         .background {
             if illustrated {
                 BookEngraving(title: title, rose: art, progress: drawingProgress)
                     .aspectRatio(360.0 / 236.0, contentMode: .fit)
+                    .scaleEffect(1.15)
                     .padding(.horizontal, 12)
-            } else if showsDrawing {
-                EngravingLoader()
-                    .aspectRatio(360.0 / 236.0, contentMode: .fit)
-                    .padding(.horizontal, 12)
+            } else if showsDrawing && !showingBack && centered {
+                EngravingGlint(color: titleColor, reduceMotion: reduceMotion)
                     .transition(.opacity)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
         .task(id: drawingArt) {
@@ -215,6 +223,19 @@ struct CardView: View {
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .bottomLeading)
+                .mask {
+                    if let id = passage?.id, id == quote.featuredPassageID, !reduceMotion {
+                        GeometryReader { geo in
+                            LinearGradient(stops: [.init(color: .black, location: 0.8),
+                                                   .init(color: .clear, location: 1)],
+                                           startPoint: .leading, endPoint: .trailing)
+                                .frame(width: geo.size.width * 1.5)
+                                .offset(x: (favoriteReveal - 1) * geo.size.width * 1.5)
+                        }
+                    } else {
+                        Color.black
+                    }
+                }
                 .id(passage?.id)
                 .transition(passageTransition)
         }
@@ -228,6 +249,65 @@ struct CardView: View {
         .padding(.horizontal, 34)
         .padding(.top, 14)
         .padding(.bottom, quote.passageCount > 1 ? 48 : 22)
+    }
+}
+
+private struct EngravingGlint: View {
+    let color: Color
+    let reduceMotion: Bool
+    @State private var start = Date()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: reduceMotion)) { timeline in
+            let elapsed = max(0, timeline.date.timeIntervalSince(start))
+            let phase = reduceMotion ? 0.125 : (elapsed / 12).truncatingRemainder(dividingBy: 1)
+            Canvas { context, size in
+                let rect = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
+                let border = RoundedRectangle(cornerRadius: 27.5, style: .continuous).path(in: rect)
+                let perimeter = max(1, 2 * (rect.width + rect.height) - 48)
+                let position = CGFloat(phase)
+                if let point = border.trimmedPath(from: 0, to: max(0.0001, position)).currentPoint {
+                    drawMosaic(in: &context, near: point, bounds: rect)
+                }
+                // Superponer trazos cortos suaviza los extremos incluso al pasar por una esquina.
+                for step in 1...14 {
+                    let radius = CGFloat(step) * 7 / perimeter
+                    let lower = CGFloat(phase) - radius
+                    let upper = CGFloat(phase) + radius
+                    func stroke(_ from: CGFloat, _ to: CGFloat) {
+                        context.stroke(border.trimmedPath(from: from, to: to),
+                                       with: .color(color.opacity(0.065)), lineWidth: 1.25)
+                    }
+                    stroke(max(0, lower), min(1, upper))
+                    if lower < 0 { stroke(1 + lower, 1) }
+                    if upper > 1 { stroke(0, upper - 1) }
+                }
+            }
+        }
+    }
+
+    // Los rombos permanecen fijos. Solo cambia la intensidad al pasar el reflejo.
+    private func drawMosaic(in context: inout GraphicsContext, near point: CGPoint, bounds: CGRect) {
+        let reach: CGFloat = 112
+        let row = Int(point.y / 8)
+        let column = Int(point.x / 16)
+        for i in (row - 14)...(row + 14) {
+            for j in (column - 7)...(column + 7) {
+                let x = CGFloat(j * 16 + (i.isMultiple(of: 2) ? 0 : 8))
+                let y = CGFloat(i * 8)
+                let distance = hypot(x - point.x, y - point.y)
+                guard distance < reach, bounds.contains(CGPoint(x: x, y: y)) else { continue }
+                let falloff = 1 - distance / reach
+                let opacity = Double(falloff * falloff) * ((i + j).isMultiple(of: 3) ? 0.11 : 0.055)
+                var tile = Path()
+                tile.move(to: CGPoint(x: x, y: y - 6))
+                tile.addLine(to: CGPoint(x: x + 6, y: y))
+                tile.addLine(to: CGPoint(x: x, y: y + 6))
+                tile.addLine(to: CGPoint(x: x - 6, y: y))
+                tile.closeSubpath()
+                context.fill(tile, with: .color(color.opacity(opacity)))
+            }
+        }
     }
 }
 

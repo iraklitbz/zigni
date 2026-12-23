@@ -14,13 +14,35 @@ struct QuotesStore {
     init(saveURL: URL = URL.documentsDirectory.appendingPathComponent("zigni_quotes.json")) {
         self.saveURL = saveURL
         do {
-            quotes = try JSONDecoder().decode([Quote].self, from: Data(contentsOf: saveURL))
+            let saved = try JSONDecoder().decode([Quote].self, from: Data(contentsOf: saveURL))
+            var positions: [String: Int] = [:]
+            for card in saved {
+                let key = Self.titleKey(card.bookTitle)
+                if let position = positions[key] {
+                    Self.merge(card, into: &quotes[position], preferIncoming: false)
+                } else {
+                    if !key.isEmpty { positions[key] = quotes.count }
+                    quotes.append(card)
+                }
+            }
         } catch CocoaError.fileReadNoSuchFile {
             quotes = Self.defaultQuotes
         } catch {
             loadFailed = true
         }
         index = BookIndex(quotes)
+    }
+
+    private static func titleKey(_ title: String) -> String {
+        title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+    }
+
+    private static func merge(_ incoming: Quote, into book: inout Quote, preferIncoming: Bool) {
+        book.passages.append(contentsOf: incoming.passages)
+        if let favorite = incoming.featuredPassageID, preferIncoming || book.featuredPassageID == nil {
+            book.featuredPassageID = favorite
+        }
+        book.updatedAt = max(book.updatedAt, incoming.updatedAt)
     }
 
     /// Solo publica cambios después de escribirlos en disco.
@@ -36,7 +58,18 @@ struct QuotesStore {
 
         var next = quotes
         let empty = card.bookTitle.isEmpty && card.passages.isEmpty
-        if let index = next.firstIndex(where: { $0.id == card.id }) {
+        let key = Self.titleKey(card.bookTitle)
+        if !key.isEmpty, let target = next.firstIndex(where: {
+            $0.id != card.id && Self.titleKey($0.bookTitle) == key
+        }) {
+            var existing = next.remove(at: target)
+            next.removeAll { $0.id == card.id }
+            Self.merge(card, into: &existing, preferIncoming: true)
+            existing.updatedAt = Date()
+            next.insert(existing, at: 0)
+            try persist(next)
+            return existing.id
+        } else if let index = next.firstIndex(where: { $0.id == card.id }) {
             if empty {
                 next.remove(at: index)
             } else {
@@ -46,15 +79,6 @@ struct QuotesStore {
             }
         } else {
             guard !empty else { return nil }
-            if !card.bookTitle.isEmpty, let index = next.firstIndex(where: {
-                $0.bookTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .caseInsensitiveCompare(card.bookTitle) == .orderedSame
-            }) {
-                var existing = next.remove(at: index)
-                existing.passages.append(contentsOf: card.passages)
-                if let featured = card.featuredPassageID { existing.featuredPassageID = featured }
-                card = existing
-            }
             card.updatedAt = Date()
             next.insert(card, at: 0)
         }
@@ -73,6 +97,11 @@ struct QuotesStore {
 
     mutating func restoreCard(_ card: Quote) throws {
         guard !quotes.contains(where: { $0.id == card.id }) else { return }
+        let key = Self.titleKey(card.bookTitle)
+        if !key.isEmpty && quotes.contains(where: { Self.titleKey($0.bookTitle) == key }) {
+            try commit(card)
+            return
+        }
         try persist([card] + quotes)
     }
 

@@ -52,10 +52,12 @@ extension RoseStudy {
     private static let disk = BookCache()
     // Limpieza puntual de grabados retirados. No afecta a futuras versiones de las obras.
     private static let cleanup = Task {
-        let marker = "removedEngravings.20261223.1"
+        let marker = "removedEngravings.20261223.2"
         guard !UserDefaults.standard.bool(forKey: marker) else { return }
         do {
             try await disk.removeDrawings(digests: [
+                "6141fce96ed715b6da9ed3cd7be4be837b50e7f2b7404a6666d4d955e985dec8",
+                "a08f6f9dbc2dfc44e2eb24b063416ff994498c97025013f1e7643328baf53301",
                 "dbaa5c836bace2f9fa7cd875d6c3c74835fb14444a4bd47d221920573234654d",
                 "1ccd3c3a93689bd35e8759704759968525fff215bfe4f4dd7b488d5fe7620a6a",
                 "248439d5e2c39362a478908ce996d3ed3e6b6963e6557a1d1e9b0ad7971b4209",
@@ -91,10 +93,12 @@ extension RoseStudy {
         #endif
     }
 
+    static var testingGemini: Bool { personalToken?.isEmpty == false }
+
     static func load(title: String, workID: String?, info: BookInfo? = nil) async -> RoseStudy? {
         await cleanup.value
         let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let revision = "v4"
+        let revision = testingGemini ? "v5" : "v4"
         // Cambiar el prefijo descarta todas las copias guardadas en el dispositivo.
         let store = "drawing2:"
         let key = store + revision + ":" + normalized
@@ -121,12 +125,15 @@ extension RoseStudy {
             if (response as? HTTPURLResponse)?.statusCode == 404 {
                 guard let token = personalToken, !token.isEmpty, let info,
                       let catalogTitle = info.catalogTitle else {
+                    #if DEBUG
+                    print("Grabado", workID, testingGemini ? "sin coincidencia de título" : "sin sesión personal de Xcode")
+                    #endif
                     await disk.write(Data(), for: remoteKey)
                     return nil
                 }
                 let declined = remoteKey + ":no-motif:5:" + (info.description.isEmpty ? "title" : "synopsis")
                 if let previous = await disk.read(declined), previous.age < 86400 { return nil }
-                var post = URLRequest(url: url, timeoutInterval: 100)
+                var post = URLRequest(url: endpoint, timeoutInterval: 320)
                 post.httpMethod = "POST"
                 post.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
                 post.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -134,7 +141,7 @@ extension RoseStudy {
                     "title": catalogTitle, "authors": info.authors,
                     "synopsis": String(info.description.prefix(1800))
                 ])
-                let (_, result) = try await URLSession.shared.data(for: post)
+                let (reply, result) = try await URLSession.shared.data(for: post)
                 let status = (result as? HTTPURLResponse)?.statusCode
                 if status == 422 {
                     await disk.write(Data(), for: declined)
@@ -142,7 +149,8 @@ extension RoseStudy {
                 }
                 guard status == 200 || status == 409 else {
                     #if DEBUG
-                    print("Grabado: error HTTP", status ?? 0)
+                    let reason = try? JSONDecoder().decode([String: String].self, from: reply)
+                    print("Grabado", workID, "HTTP", status ?? 0, reason?["error"] ?? "sin detalle")
                     #endif
                     return nil
                 }
@@ -157,7 +165,12 @@ extension RoseStudy {
             await disk.write(data, for: remoteKey)
             await disk.write(data, for: key)
             return art
-        } catch { return nil }
+        } catch {
+            #if DEBUG
+            print("Grabado", workID, error.localizedDescription)
+            #endif
+            return nil
+        }
     }
 }
 

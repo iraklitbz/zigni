@@ -146,7 +146,15 @@ struct EditView: View {
         openingHeight = nil
         readingTarget = nil
         hideKeyboard()
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { expandedID = nil }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
+            if let id = expandedID, draft.passages.contains(where: {
+                $0.id == id && $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }) {
+                draft.passages.removeAll { $0.id == id }
+                if draft.featuredPassageID == id { draft.featuredPassageID = nil }
+            }
+            expandedID = nil
+        }
     }
 
     private func hideKeyboard() {
@@ -182,7 +190,10 @@ struct EditView: View {
                             showDeleteConfirm = false
                         }
                     } else if activeEditor != nil || titleFocused || keyboardVisible {
-                        ZigniIconButton(symbol: "keyboard.chevron.compact.down", label: "Ocultar teclado", action: hideKeyboard)
+                        ZigniIconButton(symbol: "keyboard.chevron.compact.down", label: "Ocultar teclado") {
+                            if focusedPassageIsEmpty { dismissEditing() }
+                            else { hideKeyboard() }
+                        }
                     }
                 }
                 .disabled(drag != nil)
@@ -196,18 +207,19 @@ struct EditView: View {
                     .onTapGesture { dismissEditing() }
 
                 // ── Campo: título del libro ───────────────────────────
-                TextField("título del libro", text: $draft.bookTitle)
-                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                    .tracking(2.5)
-                    .textCase(.uppercase)
-                    .foregroundStyle(titleColor)
+                TextField("TÍTULO DEL LIBRO", text: $draft.bookTitle, axis: .vertical)
+                    .font(.custom(CardTypeface.title.name, size: 18, relativeTo: .body).weight(.medium))
+                    .tracking(1.2)
+                    .textInputAutocapitalization(.characters)
+                    .lineLimit(1...3)
+                    .foregroundStyle(titleFocused ? quoteColor : titleColor)
                     .tint(titleColor)
                     .focused($titleFocused)
                     .disabled(drag != nil || !selectedPassageIDs.isEmpty)
                     .overlay {
                         if drag != nil || expandedID != nil { Color.clear.contentShape(Rectangle()).onTapGesture { dismissEditing() } }
                     }
-                    .padding(.top, 28)
+                    .padding(.top, 18)
                     .padding(.horizontal, 34)
 
                 Rectangle()
@@ -392,7 +404,6 @@ struct EditView: View {
             guard selectedPassageIDs.isEmpty, drag == nil, !passageActionsBlocked, pendingFocus == nil else { return }
             let newPassage = Passage()
             draft.passages.append(newPassage)
-            draft.updatedAt = Date()
             pendingFocus = newPassage.id
         }
         .overlay(alignment: .bottom) {

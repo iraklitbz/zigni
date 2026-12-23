@@ -1,10 +1,11 @@
+import { geminiDrawing, GeminiError } from "./gemini.js";
 import { addPath } from "./paths.js";
 const rose = "OL8996439W";
 const model = "gpt-6.1-terra";
 const object = properties => ({
   type: "object", properties, required: Object.keys(properties), additionalProperties: false,
 });
-export const version = () => 4;
+export const version = request => new URL(request.url).searchParams.get("v") === "5" ? 5 : 4;
 const strokes = { type: "array", items: { type: "string" } };
 const schema = object({ scene: { type: "string" }, contour: strokes, shading: strokes });
 const prompt = book => `Create a miniature literary engraving in three steps. Return only scene, contour and shading.
@@ -46,15 +47,19 @@ export function validDrawing(art) {
   return total >= 24 && total <= 6000;
 }
 
-const fail = (status, error) => Response.json({ error }, { status });
+function fail(status, error) {
+  if (status >= 400) console.warn("Illustration", status, error);
+  return Response.json({ error }, { status });
+}
 
 export async function generate(request, env, work) {
   const allowed = [env.GENERATION_TOKEN, env.PERSONAL_TOKEN].some(token =>
     token && request.headers.get("Authorization") === "Bearer " + token);
   if (!allowed)
     return fail(401, "Unauthorized");
+  if (version(request) === 5 && !env.GEMINI_API_KEY) return fail(503, "Gemini unavailable");
   const db = env.DB;
-  const cached = await db.prepare("SELECT 1 FROM book_illustrations WHERE work_id=? AND version=?").bind(work, version(work)).first();
+  const cached = await db.prepare("SELECT 1 FROM book_illustrations WHERE work_id=? AND version=?").bind(work, version(request)).first();
   if (cached) return Response.json({ cached: true });
   let book = { title: "El nombre de la rosa", authors: "Umberto Eco" };
   if (work !== rose) {
@@ -71,7 +76,7 @@ export async function generate(request, env, work) {
   const unlock = db.prepare("DELETE FROM illustration_jobs WHERE work_id=? AND started_at=?").bind(work, started);
   let stage = "cache";
   try {
-    if (await db.prepare("SELECT 1 FROM book_illustrations WHERE work_id=? AND version=?").bind(work, version(work)).first())
+    if (await db.prepare("SELECT 1 FROM book_illustrations WHERE work_id=? AND version=?").bind(work, version(request)).first())
       return Response.json({ cached: true });
     // Sin DAILY_LIMIT no hay tope. El contador se conserva para vigilar el gasto.
     const limit = Number(env.DAILY_LIMIT) || Number.MAX_SAFE_INTEGER;
@@ -80,36 +85,43 @@ export async function generate(request, env, work) {
       .bind(new Date().toISOString().slice(0, 10), limit).run();
     if (!budget.meta.changes) return fail(429, "Daily limit");
     stage = "model";
-    const res = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST", redirect: "manual",
-      headers: { Authorization: "Bearer " + env.OPENAI_API_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ model, input: prompt(book), store: false, max_output_tokens: 9000,
-        reasoning: { effort: "medium" }, text: { format: { type: "json_schema", name: "engraving", strict: true, schema } } }),
-    });
-    stage = "response";
-    const result = await res.json();
-    if (!res.ok) return fail(502, result.error?.code || "OpenAI " + res.status);
-    if (result.status !== "completed") return fail(502, "Incomplete response");
-    const text = result.output.flatMap(item => item.content ?? []).find(c => c.type === "output_text")?.text;
-    stage = "drawing";
-    const { scene, contour, shading } = JSON.parse(text);
-    if (scene.trim().toUpperCase() === "UNKNOWN") return fail(422, "No distinctive subject");
-    const layer = () => ({ lines: [], curves: [], circles: [] });
-    const art = { ink: layer(), shade: layer() };
-    for (const path of contour) addPath(art.ink, path);
-    for (const path of shading) addPath(art.shade, path);
+    const gemini = version(request) === 5;
+    const result = gemini ? await geminiDrawing(book, env.GEMINI_API_KEY) : await terraDrawing(book, env);
+    if (result instanceof Response) return result;
+    const { art, scene } = result;
     if (!validDrawing(art)) return fail(502, "Invalid geometry");
     const drawing = JSON.stringify({ source: result.model, scene, ink: art.ink, shade: art.shade });
+    if (drawing.length > 95000) return fail(502, "Drawing too large");
     stage = "storage";
     await db.batch([
       db.prepare("INSERT OR IGNORE INTO books(work_id,title,authors) VALUES(?,?,?)")
         .bind(work, book.title, book.authors),
-      db.prepare("INSERT INTO book_illustrations(work_id,version,drawing) VALUES(?,?,?)").bind(work, version(work), drawing),
+      db.prepare("INSERT INTO book_illustrations(work_id,version,drawing) VALUES(?,?,?)").bind(work, version(request), drawing),
     ]);
-    return Response.json({ cached: false, model: result.model, tokens: result.usage?.total_tokens });
+    return Response.json({ cached: false, model: result.model, tokens: result.tokens });
   } catch (error) {
-    return fail(502, stage + ": " + error.name);
+    return fail(502, error instanceof GeminiError ? error.message : stage + ": " + error.name);
   } finally {
     await unlock.run();
   }
+}
+
+async function terraDrawing(book, env) {
+  const res = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST", redirect: "manual",
+    headers: { Authorization: "Bearer " + env.OPENAI_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, input: prompt(book), store: false, max_output_tokens: 9000,
+      reasoning: { effort: "medium" }, text: { format: { type: "json_schema", name: "engraving", strict: true, schema } } }),
+  });
+  const result = await res.json();
+  if (!res.ok) return fail(502, result.error?.code || "OpenAI " + res.status);
+  if (result.status !== "completed") return fail(502, "Incomplete response");
+  const text = result.output.flatMap(item => item.content ?? []).find(c => c.type === "output_text")?.text;
+  const { scene, contour, shading } = JSON.parse(text);
+  if (scene.trim().toUpperCase() === "UNKNOWN") return fail(422, "No distinctive subject");
+  const layer = () => ({ lines: [], curves: [], circles: [] });
+  const art = { ink: layer(), shade: layer() };
+  for (const path of contour) addPath(art.ink, path);
+  for (const path of shading) addPath(art.shade, path);
+  return { art, scene, model: result.model, tokens: result.usage?.total_tokens };
 }

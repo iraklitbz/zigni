@@ -244,25 +244,10 @@ struct ExpandedCardBack: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
 
-                if let url = info.coverURL {
-                    HStack {
-                        Spacer()
-                        BookCover(url: url)
-                            .id(url)
-                            .frame(width: 130, height: 190)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .shadow(color: ReadingTheme.shadow.opacity(0.5), radius: 16, x: 0, y: 8)
-                        Spacer()
-                    }
-                    .padding(.top, 88)
-                } else {
-                    Spacer().frame(height: 88)
-                }
-
                 Text(bookTitle)
                     .font(.system(.title, design: .serif))
                     .padding(.horizontal, 34)
-                    .padding(.top, 26)
+                    .padding(.top, 114)
 
                 if !info.authors.isEmpty {
                     Text(info.authors)
@@ -270,7 +255,7 @@ struct ExpandedCardBack: View {
                         .tracking(2.5)
                         .textCase(.uppercase)
                         .foregroundStyle(titleColor)
-                        .padding(.top, 26)
+                        .padding(.top, 16)
                         .padding(.horizontal, 34)
                 }
 
@@ -323,49 +308,6 @@ struct ExpandedCardBack: View {
             guard !hasDismissed, overscroll > 60 else { return }
             hasDismissed = true
             onDismiss()
-        }
-    }
-}
-
-private struct BookCover: View {
-    let url: URL
-    @State private var image: UIImage?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let gold = ReadingTheme.bronze
-
-    var body: some View {
-        ZStack {
-            // Si falta la portada, conservar la misma encuadernación sin animación.
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(gold.opacity(0.09).gradient)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(gold.opacity(0.18), lineWidth: 0.5)
-                }
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(gold.opacity(0.16)).frame(width: 1).padding(.leading, 9)
-                }
-                .overlay {
-                    Image(systemName: "book.closed")
-                        .font(.system(size: 22, weight: .ultraLight))
-                        .foregroundStyle(gold.opacity(0.48))
-                }
-                .opacity(image == nil ? 1 : 0)
-
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.975)))
-            }
-        }
-        .accessibilityHidden(true)
-        .task(id: url) {
-            guard let data = await BookService.shared.cover(url), !Task.isCancelled,
-                  let cover = UIImage(data: data) else { return }
-            withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.36)) {
-                image = cover
-            }
         }
     }
 }
