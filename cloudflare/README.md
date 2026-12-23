@@ -56,13 +56,55 @@ Envía esos datos a Google en una llamada de dirección y la escena en otra de i
 Puede consumir saldo. Guarda JSON e imagen en previews/, sin escribir en D1 ni modificar la app.
 npm test usa respuestas simuladas.
 
-## Prueba de grabados Gemini, rama feature/gmanai
+## Prueba de grabados Astra
 
-La ejecución Debug con ZIGNI_PERSONAL_TOKEN activo consulta y solicita ilustraciones
-con ?v=5 al abrir el dorso. Cada obra sin caché puede consumir saldo de Google.
-El Worker usa GEMINI_API_KEY como secreto y Nano Banana 3 con SVG_LAYERING.
-Descarta la previsualización, interpreta trazos SVG y guarda solo geometría animable en
-D1 v5. Un SVG incompatible o demasiado grande falla sin guardar y sin llamar a Terra.
-Las solicitudes sin v=5 conservan Terra v4. Ambas versiones comparten cuota y bloqueo
-por obra. La rosa incluida permanece oculta durante la prueba. El Quijote sigue local.
-npm test no llama a los modelos. El script npm run banana es una prueba antigua aparte.
+Debug con ZIGNI_PERSONAL_TOKEN usa ?v=6 al abrir el dorso. Cada obra sin caché
+puede consumir saldo de OpenAI. GPT-6.3 Astra usa el mismo prompt y trazos SVG
+que Terra. Sin versión se mantiene Terra v4. Gemini sigue disponible con ?v=5.
+Las tres versiones separan cachés y comparten cuota y bloqueo por obra.
+La rosa incluida permanece oculta durante la prueba. El Quijote sigue local.
+npm test no llama a los modelos.
+
+## Volver a Gemini sin perder Astra
+
+1. Comprobar con `npx wrangler secret list --config wrangler.remote.json` que existe
+   `GEMINI_API_KEY`. Si falta, usar `npx wrangler secret put GEMINI_API_KEY --config wrangler.remote.json`.
+   No incluir claves en la app ni en Git.
+2. En `zigni/RoseStudy.swift`, cambiar solo la rama personal de `drawingVersion`
+   de `v6` a `v5`. El indicador `testingAstra` comprueba la sesión personal, no el modelo.
+   Mantener `v4` para el resto. No hace falta redesplegar el Worker actual.
+3. Ejecutar `npm test` en cloudflare (modelos simulados). Compilar Debug con
+   ZIGNI_PERSONAL_TOKEN. Al girar una tarjeta sin dibujo v5 se puede consumir saldo de Google.
+   Para volver a Astra, restablecer `v6`. No borrar D1 ni las cachés.
+
+El Worker elige proveedor por versión en `src/generate.js`. Para v5, `src/gemini.js`
+usa gemini-nano-banana-3 con SVG_LAYERING, 3:2 y 2K. Descarta la previsualización
+y convierte el SVG en trazos animables. Si falla no llama a Terra ni a Astra.
+GET consulta el dibujo sin generarlo. Solo POST autorizado puede generarlo.
+El mosaico se dibuja en SwiftUI y no forma parte del prompt.
+
+## Sinopsis en español
+
+En D1 nueva, aplicar las migraciones de `migrations/` en orden, incluida
+`0004_synopsis.sql`, antes de desplegar. La base remota de Zigni ya recibió
+0004 el 23 de diciembre de 2026. No hace falta volver a crear la biblioteca.
+
+- GET `/api/books/{workID}/synopsis` devuelve `synopsis` y `sources` o 404.
+  Lee `books.synopsis` y los enlaces de `synopsis_sources`; no genera contenido.
+- POST sobre la misma ruta exige `PERSONAL_TOKEN`. Recibe título de catálogo,
+  autores, texto de Open Library e idioma estimado por el dispositivo. No enviar
+  citas del usuario. Devuelve primero el texto guardado si existe.
+- El texto marcado como español se almacena sin IA. Para el resto,
+  `src/synopsis.js` usa `OPENAI_API_KEY` con `gpt-6.1-terra`. La búsqueda web
+  solo se habilita si falta el texto y requiere enlaces de fuentes. La app
+  muestra esos enlaces en el dorso. No se guarda una respuesta UNKNOWN.
+- `synopsis_jobs` bloquea por obra durante la petición, con caducidad de 90 s.
+  Ante 409, el cliente consulta por GET. 422 indica que no se pudo validar
+  el resultado. 429 indica cuota agotada. `SYNOPSIS_DAILY_LIMIT` limita los
+  intentos de IA por día UTC (50 por defecto), no los tokens ni el coste total.
+- La clave de caché local de la ficha usa versión de consulta 7, independiente
+  de la revisión del dibujo. D1 guarda todavía una sola sinopsis por obra.
+  No habilitar otros idiomas sin separar las claves de caché, bloqueo y datos.
+
+Verificación desde `cloudflare/`: `npm test` usa SQLite y respuestas simuladas.
+No hace solicitudes de pago. La prueba de una generación real se deja al usuario.

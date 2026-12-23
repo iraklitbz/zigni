@@ -151,6 +151,37 @@ struct CoreChecks {
         await cache.write(old, for: "es:c++")
         let empty = Data(#"{"authors":"A","description":"","detailsUnavailable":false,"synopsisChecked":true}"#.utf8)
         await cache.write(empty, for: "es:cien años de soledad")
+        let short = try await service.suggestions(for: "ab")
+        precondition(short.isEmpty)
+        for noise in ["...", "aaaaaa", String(repeating: "ab", count: 81)] {
+            let ignored = try await service.suggestions(for: noise)
+            precondition(ignored.isEmpty)
+        }
+        let choices = try await service.suggestions(for: "soledad")
+        precondition(choices.map(\.id) == ["OL5W", "OL6W", "OL7W"])
+        precondition(choices[1].title == "Cien años de soledad" && choices[1].authors == "García Márquez")
+        let chosen = try await service.fetch(title: choices[1].title, choice: choices[1])
+        precondition(chosen?.workID == "OL6W" && chosen?.catalogTitle == choices[1].title)
+        let choiceFile = directory.appendingPathComponent("test.json")
+        try Data("[]".utf8).write(to: choiceFile)
+        var choiceStore = QuotesStore(saveURL: choiceFile)
+        for option in choices {
+            var book = Quote(bookTitle: option.title, passages: [])
+            book.choice = option
+            try choiceStore.commit(book)
+        }
+        var authorCard = Quote(bookTitle: choices[0].title, passages: [])
+        authorCard.kind = .author
+        try choiceStore.commit(authorCard)
+        let reloadedChoices = QuotesStore(saveURL: choiceFile)
+        precondition(reloadedChoices.quotes.count == 4 && reloadedChoices.quotes.first?.kind == .author)
+        precondition(Set(reloadedChoices.quotes.compactMap { $0.choice?.id }).count == 3)
+        var manual = Quote(bookTitle: choices[0].title, passages: [])
+        manual.manualTitle = true
+        try choiceStore.commit(manual)
+        let savedManual = QuotesStore(saveURL: choiceFile)
+        precondition(savedManual.quotes.count == 5 && savedManual.quotes.first?.usesQuill == true)
+        precondition(!authorCard.usesQuill)
         let translated = try await service.fetch(title: "Cien años de soledad")
         precondition(translated?.description == "Macondo")
         precondition(translated?.workID == "OL6W" && translated?.catalogTitle == "One hundred years of solitude")

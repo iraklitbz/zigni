@@ -1,11 +1,13 @@
 import { geminiDrawing, GeminiError } from "./gemini.js";
 import { addPath } from "./paths.js";
 const rose = "OL8996439W";
-const model = "gpt-6.1-terra";
 const object = properties => ({
   type: "object", properties, required: Object.keys(properties), additionalProperties: false,
 });
-export const version = request => new URL(request.url).searchParams.get("v") === "5" ? 5 : 4;
+export function version(request) {
+  const v = new URL(request.url).searchParams.get("v");
+  return v === "6" ? 6 : v === "5" ? 5 : 4;
+}
 const strokes = { type: "array", items: { type: "string" } };
 const schema = object({ scene: { type: "string" }, contour: strokes, shading: strokes });
 const prompt = book => `Create a miniature literary engraving in three steps. Return only scene, contour and shading.
@@ -85,8 +87,10 @@ export async function generate(request, env, work) {
       .bind(new Date().toISOString().slice(0, 10), limit).run();
     if (!budget.meta.changes) return fail(429, "Daily limit");
     stage = "model";
-    const gemini = version(request) === 5;
-    const result = gemini ? await geminiDrawing(book, env.GEMINI_API_KEY) : await terraDrawing(book, env);
+    const v = version(request);
+    const result = v === 5
+      ? await geminiDrawing(book, env.GEMINI_API_KEY)
+      : await openaiDrawing(book, env, v === 6 ? "gpt-6.3-astra" : "gpt-6.1-terra");
     if (result instanceof Response) return result;
     const { art, scene } = result;
     if (!validDrawing(art)) return fail(502, "Invalid geometry");
@@ -106,7 +110,7 @@ export async function generate(request, env, work) {
   }
 }
 
-async function terraDrawing(book, env) {
+async function openaiDrawing(book, env, model) {
   const res = await fetch("https://api.openai.com/v1/responses", {
     method: "POST", redirect: "manual",
     headers: { Authorization: "Bearer " + env.OPENAI_API_KEY, "Content-Type": "application/json" },

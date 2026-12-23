@@ -1,3 +1,4 @@
+import { synopsis } from "./synopsis.js";
 import { generate, version } from "./generate.js";
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
@@ -5,6 +6,11 @@ const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    const summary = /^\/api\/books\/(OL[0-9]{1,16}W)\/synopsis$/.exec(pathname);
+    if (summary && ["GET", "POST"].includes(request.method)) {
+      try { return await synopsis(request, env, summary[1]); }
+      catch { return Response.json({ error: "Synopsis unavailable" }, { status: 503 }); }
+    }
     const match = /^\/api\/books\/(OL[0-9]{1,16}W)(\/illustration)?$/.exec(pathname);
     if (match?.[2] && request.method === "POST") {
       try { return await generate(request, env, match[1]); }

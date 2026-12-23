@@ -15,7 +15,7 @@ struct EngravingLoader: View {
         }
     }
 
-    private static let quill: RoseStudy = {
+    static let quill: RoseStudy = {
         // Tintero de cristal, boca elíptica y pluma curvada.
         let ink = RoseStudy.Layer(lines: [
             [130,144,130,151,117,161,120,186,126,190,166,190,172,186,175,161,162,151,162,144],

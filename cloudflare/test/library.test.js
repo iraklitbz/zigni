@@ -116,7 +116,7 @@ test("Conversión de trazos SVG", () => {
   for (const bad of ["", "L 1 2", "M 1", "M 1 2 C 3 4", "M1 2 url(x)"]) assert.equal(convert(bad), false, bad);
 });
 
-test("Gemini v5 comparte obra con Terra sin mezclar cachés ni facturar dos veces", async t => {
+test("Astra y Gemini comparten obra con Terra sin mezclar cachés ni facturar dos veces", async t => {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   for (const migration of ["0001_library", "0002_generation", "0003_budget"]) {
@@ -150,4 +150,62 @@ test("Gemini v5 comparte obra con Terra sin mezclar cachés ni facturar dos vece
   assert.equal((await (await request("GET")).json()).source,"gemini-nano-banana-3");
   assert.deepEqual(await (await request("GET","")).json(),{});
   assert.equal(model.mock.callCount(),1);
+
+  model.mock.mockImplementation(async (url, options) => {
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    assert.equal(JSON.parse(options.body).model, "gpt-6.3-astra");
+    const text = JSON.stringify({scene:"rose", contour:["M80 80L120 80L120 160Z M90 90C100 100 110 110 100 120 M90 90L105 105L105 120Z"], shading:[]});
+    return Response.json({status:"completed", model:"gpt-6.3-astra", output:[{content:[{type:"output_text", text}]}]});
+  });
+  assert.equal((await request("GET","?v=6")).status,404);
+  assert.equal((await request("POST","?v=6")).status,200);
+  assert.equal((await (await request("POST","?v=6")).json()).cached,true);
+  assert.equal((await (await request("GET","?v=6")).json()).source,"gpt-6.3-astra");
+  assert.equal(model.mock.callCount(),2);
+});
+
+test("Sinopsis por obra: autorización, español sin IA, traducción, búsqueda y caché", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  for (const migration of ["0001_library", "0004_synopsis"])
+    db.exec(readFileSync("migrations/" + migration + ".sql", "utf8"));
+  const env = { PERSONAL_TOKEN: "private", OPENAI_API_KEY: "mock", DB: {
+    prepare: sql => ({ bind: (...args) => ({
+      first: () => db.prepare(sql).get(...args),
+      run: () => ({ meta: db.prepare(sql).run(...args) }),
+    }) }),
+    batch: statements => statements.map(statement => statement.run()),
+  }};
+  const call = (id, text, language = "auto", token = "private") => worker.fetch(
+    new Request("https://example.test/api/books/OL" + id + "W/synopsis", {
+      method: text === undefined ? "GET" : "POST",
+      headers: { Authorization: "Bearer " + token },
+      body: text === undefined ? undefined : JSON.stringify({ title: "Libro", authors: "Autor", language, text }),
+    }), env);
+  const model = t.mock.method(globalThis, "fetch", async (_, options) => {
+    const input = JSON.parse(options.body);
+    assert.equal(input.model, "gpt-6.1-terra");
+    const annotations = input.tools && model.mock.callCount() > 0
+      ? [{type:"url_citation", url:"https://example.org/book"}] : [];
+    return Response.json({status:"completed",output:[
+      {type:"web_search_call",status:"completed"},
+      {content:[{type:"output_text",text:"En español",annotations}]},
+    ]});
+  });
+  assert.equal((await call(1)).status,404);
+  assert.equal((await call(1,"texto","es","invalid")).status,401);
+  assert.equal((await (await call(1,"Original","es")).json()).synopsis,"Original");
+  assert.equal((await (await call(1,"other")).json()).synopsis,"Original");
+  assert.equal(model.mock.callCount(),0);
+  assert.equal((await (await call(2,"English")).json()).synopsis,"En español");
+  assert.equal((await (await call(2)).json()).synopsis,"En español");
+  assert.deepEqual((await (await call(3,"")).json()).sources,["https://example.org/book"]);
+  assert.equal(model.mock.callCount(),2);
+  db.exec("INSERT INTO synopsis_jobs VALUES('OL4W',9999999999999)");
+  assert.equal((await call(4,"")).status,409);
+  model.mock.mockImplementation(async () => Response.json({status:"completed",output:[
+    {content:[{type:"output_text",text:"Sin fuentes"}]},
+  ]}));
+  assert.equal((await call(5,"")).status,422);
+  assert.equal((await call(5)).status,404);
 });

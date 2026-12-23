@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum ReadingTheme {
-    static let bookTitleFont = Font.system(.subheadline, design: .serif).weight(.medium)
+    static let bookTitleFont = Font.system(size: 21, weight: .medium, design: .serif)
     static let passageSize: CGFloat = 19
     static let preference = "daytimeReading"
 
@@ -22,8 +22,19 @@ enum ReadingTheme {
     static let expanded = Color(uiColor: color(0xFFFCF5, 0x2A241F))
     static let inkColor = color(0x28231E, 0xEAE3D8)
     static let bronzeColor = color(0x795632, 0xC9A87D)
+    static let engravingColor = color(0x192D40, 0xC9A87D)
+    static let coverTitle = Color(uiColor: color(0x192D40, 0xEAE3D8))
     static let ink = Color(uiColor: inkColor)
     static let bronze = Color(uiColor: bronzeColor)
+    private static let mosaicAccent = Color(uiColor: color(0x45617B, 0x327B92))
+
+    static func mosaicColor(row: Int, column: Int, seed: UInt8) -> Color {
+        // Mezcla estable por celda para evitar parpadeos durante el trazado.
+        var n = UInt32(truncatingIfNeeded: row * 4096 + column + Int(seed) * 1048576)
+        n = (n ^ (n >> 16)) &* 0x7feb352d
+        n = (n ^ (n >> 15)) &* 0x846ca68b
+        return (n ^ (n >> 16)) % 5 == 0 ? mosaicAccent : bronze
+    }
     static let accent = Color(uiColor: color(0x936337, 0x7A6248))
     static let muted = Color(uiColor: color(0x786B59, 0xA69685))
     static let swipe = Color(uiColor: color(0xD4B58D, 0xB59468))

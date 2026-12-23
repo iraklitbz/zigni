@@ -55,10 +55,12 @@ extension RoseStudy {
     private static let disk = BookCache()
     // Limpieza puntual de grabados retirados. No afecta a futuras versiones de las obras.
     private static let cleanup = Task {
-        let marker = "removedEngravings.20261223.2"
+        let marker = "removedEngravings.20261223.3"
         guard !UserDefaults.standard.bool(forKey: marker) else { return }
         do {
             try await disk.removeDrawings(digests: [
+                "90722b865ed7074aa95ca9b524b3c3e753ba2d654dee56953a2591fa779c7cfa",
+                "ef734c29e4b32421fe26166b758f73ac188c7dd1c1dfe0a4c365ab7ee2207abc",
                 "6141fce96ed715b6da9ed3cd7be4be837b50e7f2b7404a6666d4d955e985dec8",
                 "a08f6f9dbc2dfc44e2eb24b063416ff994498c97025013f1e7643328baf53301",
                 "dbaa5c836bace2f9fa7cd875d6c3c74835fb14444a4bd47d221920573234654d",
@@ -88,7 +90,7 @@ extension RoseStudy {
     }
 
     // Xcode provisiona la credencial del Worker una vez en cada dispositivo.
-    private static let personalToken: String? = {
+    static let personalToken: String? = {
         #if DEBUG
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -121,12 +123,14 @@ extension RoseStudy {
         #endif
     }()
 
-    static var testingGemini: Bool { personalToken?.isEmpty == false }
+    static var testingAstra: Bool { personalToken?.isEmpty == false }
+
+    static var drawingVersion: String { testingAstra ? "v6" : "v4" }
 
     static func load(title: String, workID: String?, info: BookInfo? = nil) async -> RoseStudy? {
         await cleanup.value
         let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let revision = testingGemini ? "v5" : "v4"
+        let revision = drawingVersion
         // Cambiar el prefijo descarta todas las copias guardadas en el dispositivo.
         let store = "drawing2:"
         let key = store + revision + ":" + normalized
@@ -151,10 +155,11 @@ extension RoseStudy {
             let request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
             var (data, response) = try await URLSession.shared.data(for: request)
             if (response as? HTTPURLResponse)?.statusCode == 404 {
-                guard let token = personalToken, !token.isEmpty, let info,
+                guard let info else { return nil }
+                guard let token = personalToken, !token.isEmpty,
                       let catalogTitle = info.catalogTitle else {
                     #if DEBUG
-                    print("Grabado", workID, testingGemini ? "sin coincidencia de título" : "sin sesión personal de Xcode")
+                    print("Grabado", workID, testingAstra ? "sin coincidencia de título" : "sin sesión personal de Xcode")
                     #endif
                     await disk.write(Data(), for: remoteKey)
                     return nil

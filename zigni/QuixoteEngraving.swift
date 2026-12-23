@@ -5,6 +5,7 @@ struct BookEngraving: View, Animatable {
     let title: String
     let rose: RoseStudy?
     var progress: CGFloat
+    var seed: UInt8 = 0
     var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
@@ -23,7 +24,23 @@ struct BookEngraving: View, Animatable {
         Canvas { context, size in
             let scale = min(size.width / 360, size.height / 236)
             guard scale > 0.39 else { return }
-            let ink = ReadingTheme.bronzeColor.resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
+            let ink = ReadingTheme.engravingColor.resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
+            // El fondo comparte coordenadas y máscara con los trazos del grabado.
+            var backdrop = context
+            backdrop.translateBy(x: (size.width - 360 * scale) / 2, y: (size.height - 236 * scale) / 2)
+            backdrop.scaleBy(x: scale, y: scale)
+            for i in 0...29 {
+                for j in 0...22 {
+                    let x = CGFloat(j * 16 + (i.isMultiple(of: 2) ? 0 : 8))
+                    let y = CGFloat(i * 8)
+                    let radius = hypot((x - 180) / 210, (y - 128) / 145)
+                    guard radius < 1 else { continue }
+                    let fade = min(1, (1 - radius) * 3) * (0.35 + radius)
+                    let alpha = (i + j).isMultiple(of: 3) ? 0.045 : 0.022
+                    let tint = ReadingTheme.mosaicColor(row: i, column: j, seed: seed)
+                    backdrop.fill(mosaicTile(x: x, y: y), with: .color(tint.opacity(alpha * Double(fade * progress))))
+                }
+            }
             context.withCGContext { cg in
                 cg.translateBy(x: (size.width - 360 * scale) / 2, y: (size.height - 236 * scale) / 2)
                 cg.scaleBy(x: scale, y: scale)

@@ -1,6 +1,17 @@
 import Foundation
 
+struct SpanishSummary: Codable {
+    let synopsis: String
+    let sources: [URL]
+}
+
+protocol SynopsisProvider {
+    func existing(_ id: String) async throws -> SpanishSummary?
+    func resolve(_ book: BookChoice?, text: String) async throws -> SpanishSummary?
+}
+
 struct BookInfo: Codable {
+    var sources: [URL]? = nil
     let authors: String
     var description: String
     let coverURL: URL?
@@ -13,6 +24,7 @@ struct BookInfo: Codable {
 @MainActor
 final class BookService {
     static let shared = BookService()
+    var summaries: (any SynopsisProvider)?
 
     private let disk: BookCache
     private let lifetime: TimeInterval = 30 * 86400
@@ -26,32 +38,85 @@ final class BookService {
         self.session = session
     }
 
-    func fetch(title: String, refresh: Bool = false) async throws -> BookInfo? {
+    private var suggestionsCache: [String: [BookChoice]] = [:]
+
+    private var recentSuggestions: [String] = []
+    private var suggestionRequests: [ContinuousClock.Instant] = []
+
+    func suggestions(for query: String) async throws -> [BookChoice] {
+        let term = query.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+        guard (3...160).contains(term.count), term.contains(where: { $0.isLetter || $0.isNumber }),
+              !(term.count >= 5 && term.allSatisfy({ $0 == term.first })) else { return [] }
+        if let saved = suggestionsCache[term] {
+            recentSuggestions.removeAll { $0 == term }
+            recentSuggestions.append(term)
+            return saved
+        }
+        // Solo las consultas nuevas consumen cupo. No afecta al dorso de las tarjetas.
+        try Task.checkCancellation()
+        let now = ContinuousClock.now
+        suggestionRequests.removeAll { $0 <= now.advanced(by: .seconds(-60)) }
+        guard suggestionRequests.count < 20 else { return [] }
+        suggestionRequests.append(now)
+        let hits = try await search(term)
+        try Task.checkCancellation()
+        var choices: [BookChoice] = []
+        for hit in hits {
+            guard let id = hit.workURL?.lastPathComponent,
+                  !choices.contains(where: { $0.id == id }) else { continue }
+            let edition = hit.editions?.docs.first {
+                $0.title?.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            } ?? hit.editions?.docs.first
+            let localTitle = edition?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            choices.append(BookChoice(id: id, title: localTitle.isEmpty ? hit.title : localTitle,
+                                      authors: hit.author_name?.joined(separator: " · ") ?? "",
+                                      edition: edition?.key, cover: hit.cover_i))
+            if choices.count == 4 { break }
+        }
+        recentSuggestions.removeAll { $0 == term }
+        recentSuggestions.append(term)
+        if recentSuggestions.count > 64 {
+            suggestionsCache.removeValue(forKey: recentSuggestions.removeFirst())
+        }
+        suggestionsCache[term] = choices
+        return choices
+    }
+
+    func fetch(title: String, choice: BookChoice? = nil, refresh: Bool = false) async throws -> BookInfo? {
         let key = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !key.isEmpty else { return nil }
-        if let task = pending[key] { return try await task.value }
+        let cacheID = choice.map { "work:" + $0.id } ?? key
+        if let task = pending[cacheID] { return try await task.value }
 
-        let task = Task { try await cachedLookup(key, refresh: refresh) }
-        pending[key] = task
-        defer { pending[key] = nil }
+        let task = Task { try await cachedLookup(key, choice: choice, refresh: refresh) }
+        pending[cacheID] = task
+        defer { pending[cacheID] = nil }
         return try await task.value
     }
 
-    private func cachedLookup(_ title: String, refresh: Bool) async throws -> BookInfo? {
-        let key = "es:" + title
+    func cachedWorkID(title: String) async -> String? {
+        let key = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let entry = await disk.read("es:" + key) else { return nil }
+        return try? JSONDecoder().decode(BookInfo.self, from: entry.data).workID
+    }
+
+    private func cachedLookup(_ title: String, choice: BookChoice?, refresh: Bool) async throws -> BookInfo? {
+        let key = choice.map { "es:work:" + $0.id } ?? ("es:" + title)
+        let useSpanish = summaries != nil
         var stale: BookInfo?
         if let entry = await disk.read(key) {
             // Un resultado vacío confirmado se vuelve a consultar al día siguiente.
             if !refresh && entry.data.isEmpty && entry.age < 86400 { return nil }
             stale = try? JSONDecoder().decode(BookInfo.self, from: entry.data)
-            if !refresh, let stale, stale.lookupVersion == 5 {
+            if useSpanish && stale?.lookupVersion != 7 { stale = nil }
+            if !refresh, let stale, stale.lookupVersion == 7 || stale.lookupVersion == 6 || (stale.lookupVersion == 5 && stale.catalogTitle != nil) {
                 if !stale.description.isEmpty && entry.age < lifetime { return stale }
                 // Las fichas antiguas sin texto deben repararse en el siguiente giro.
                 if stale.description.isEmpty, entry.age < 86400 { return stale }
             }
         }
         do {
-            guard var info = try await lookup(title) else {
+            guard var info = try await lookup(title, choice: choice) else {
                 if let stale { return stale }
                 await disk.write(Data(), for: key)
                 return nil
@@ -113,7 +178,7 @@ final class BookService {
         return plain.isEmpty ? body : plain
     }
 
-    private func lookup(_ title: String) async throws -> BookInfo? {
+    private func search(_ title: String) async throws -> [Search.Hit] {
         var query = URLComponents()
         query.scheme = "https"
         query.host = "openlibrary.org"
@@ -127,7 +192,18 @@ final class BookService {
         query.percentEncodedQuery = query.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = query.url else { throw URLError(.badURL) }
         let results: Search = try await request(url)
-        let hits = results.docs.filter { $0.workURL != nil && !$0.title.isEmpty }
+        return results.docs.filter { $0.workURL != nil && !$0.title.isEmpty }
+    }
+
+    private func lookup(_ title: String, choice: BookChoice?) async throws -> BookInfo? {
+        let hits: [Search.Hit]
+        if let choice {
+            let editions = choice.edition.map { Search.Hit.Editions(docs: [.init(key: $0, title: choice.title)]) }
+            hits = [.init(key: choice.id, title: choice.title, author_name: [choice.authors],
+                          cover_i: choice.cover, editions: editions, edition_count: nil)]
+        } else {
+            hits = try await search(title)
+        }
         // La obra puede estar catalogada en otro idioma. No descartar su
         // edición española por un registro duplicado con el título literal.
         let matches = hits.filter { $0.matches(title) }
@@ -139,20 +215,28 @@ final class BookService {
         #if DEBUG
         print("Open Library: obra", hit.key, "resultados", hits.count)
         #endif
+        let stored: SpanishSummary?
+        if let summaries {
+            stored = try await summaries.existing(work.lastPathComponent)
+        } else {
+            stored = nil
+        }
         let details: Work?
         do {
-            details = try await request(work.appendingPathExtension("json"))
+            if stored == nil {
+                details = try await request(work.appendingPathExtension("json"))
+            } else { details = nil }
         } catch {
             try Task.checkCancellation()
             details = nil
         }
-        var synopsis = Self.synopsis(details?.description ?? "")
-        var unavailable = details == nil
+        var synopsis = stored?.synopsis ?? Self.synopsis(details?.description ?? "")
+        var unavailable = stored == nil && details == nil
         if synopsis.isEmpty {
             let alternate = matches.first { $0.key != hit.key && $0.sameAuthor(as: hit) }
             var fallbacks = [alternate?.workURL?.appendingPathExtension("json"),
                              hit.editions?.docs.first?.url].compactMap { $0 }
-            if title == "el nombre de la rosa", work.lastPathComponent != "OL8996439W",
+            if choice == nil, title == "el nombre de la rosa", work.lastPathComponent != "OL8996439W",
                let canonical = URL(string: "https://openlibrary.org/works/OL8996439W.json") {
                 fallbacks.append(canonical)
             }
@@ -170,23 +254,35 @@ final class BookService {
         #if DEBUG
         print("Open Library: caracteres de sinopsis", synopsis.count, "fallo de consulta", unavailable)
         #endif
+        var summary = stored
+        if let summaries, stored == nil {
+            if !unavailable || !synopsis.isEmpty {
+                summary = try await summaries.resolve(choice, text: synopsis)
+            }
+            synopsis = summary?.synopsis ?? ""
+        }
         let cover = hit.cover_i.flatMap { $0 > 0 ? $0 : nil } ?? details?.covers?.first { $0 > 0 }
+        let authors = hit.author_name?.joined(separator: " · ") ?? ""
+        // Para traducciones o subtítulos, ilustrar la obra mostrada, no la consulta original.
+        let complete = !authors.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !synopsis.isEmpty
         return BookInfo(
-            authors: hit.author_name?.joined(separator: " · ") ?? "",
+            sources: summary?.sources, authors: authors,
             description: synopsis,
             coverURL: cover.flatMap { URL(string: "https://covers.openlibrary.org/b/id/\($0)-M.jpg?default=false") },
             detailsUnavailable: unavailable,
-            lookupVersion: 5,
+            lookupVersion: summaries != nil ? 7 : 6,
             workID: work.lastPathComponent,
-            catalogTitle: matches.isEmpty ? nil : hit.title
+            catalogTitle: (!matches.isEmpty || complete) ? hit.title : nil
         )
     }
 
     private func request<T: Decodable>(_ url: URL) async throws -> T {
         // Open Library permite una petición por segundo sin identificación.
-        let start = max(nextRequest, .now)
-        nextRequest = start.advanced(by: .seconds(1))
-        try await Task.sleep(until: start, clock: .continuous)
+        while nextRequest > .now {
+            try await Task.sleep(until: nextRequest, clock: .continuous)
+        }
+        try Task.checkCancellation()
+        nextRequest = .now.advanced(by: .seconds(1))
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         request.setValue("Zigni/1.0 (iOS)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)

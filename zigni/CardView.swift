@@ -61,27 +61,31 @@ struct CardView: View {
 
     var body: some View {
         let items = pages
-        let title = quote.bookTitle
-        let art = artTitle == title ? downloadedRose : nil
-        let hideBundledRose = RoseStudy.testingGemini && BookEngraving.isRose(title)
-        let illustrated = art != nil || (!hideBundledRose && BookEngraving.matches(title))
+        let title = quote.artKey
+        let art = quote.usesQuill ? EngravingLoader.quill : (artTitle == title ? downloadedRose : nil)
+        let hideBundledRose = RoseStudy.testingAstra && BookEngraving.isRose(title)
+        let illustrated = quote.kind == .book && (art != nil || (!hideBundledRose && BookEngraving.matches(title)))
         VStack(alignment: .leading, spacing: 0) {
             // ── Título del libro ──────────────────────────────
-            Text(quote.bookTitle.isEmpty ? "título del libro" : quote.bookTitle)
-                .font(ReadingTheme.bookTitleFont)
-                .tracking(1.7)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
-                .textCase(.uppercase)
-                .foregroundStyle(quote.bookTitle.isEmpty ? emptyColor : titleColor)
-                .padding(.top, 38)
-                .padding(.horizontal, 34)
-                .padding(.bottom, 14)
-
-            Rectangle()
-                .fill(titleColor.opacity(0.18))
-                .frame(height: 0.5)
-                .padding(.horizontal, 34)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(quote.bookTitle.isEmpty ? "Título del libro" : quote.bookTitle)
+                    .font(.system(.title, design: .serif))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(quote.bookTitle.isEmpty ? emptyColor : ReadingTheme.coverTitle)
+                if let authors = quote.choice?.authors, !authors.isEmpty {
+                    Text(authors)
+                        .font(.system(size: 10, design: .monospaced))
+                        .tracking(2.5)
+                        .textCase(.uppercase)
+                        .foregroundStyle(titleColor)
+                        .lineLimit(2)
+                }
+                Rectangle()
+                    .fill(titleColor.opacity(0.18))
+                    .frame(height: 0.5)
+            }
+            .padding(.top, 24)
+            .padding(.horizontal, 34)
 
             if items.count > 1 {
                 let pageHeight = visibleID.flatMap { heights[$0] } ?? heights[items[0].id]
@@ -146,7 +150,8 @@ struct CardView: View {
                     .frame(maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
-        .task(id: [title, String(artRevision)]) {
+        .task(id: [title, quote.kind.rawValue, String(quote.usesQuill), String(artRevision)]) {
+            guard quote.kind == .book, !quote.usesQuill else { return }
             guard art == nil || artRevision > 0 else { return }
             if let drawing = await RoseStudy.load(title: title, workID: nil), !Task.isCancelled {
                 artTitle = title
@@ -173,7 +178,10 @@ struct CardView: View {
         }
         .background {
             if illustrated {
-                BookEngraving(title: title, rose: art, progress: drawingProgress)
+                EngravingCorners(seed: quote.id.uuid.0, color: titleColor, progress: drawingProgress)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                BookEngraving(title: title, rose: art, progress: drawingProgress, seed: quote.id.uuid.0)
                     .aspectRatio(360.0 / 236.0, contentMode: .fit)
                     .scaleEffect(1.15)
                     .padding(.horizontal, 12)
@@ -247,6 +255,33 @@ struct CardView: View {
     }
 }
 
+private struct EngravingCorners: View, Animatable {
+    let seed: UInt8
+    let color: Color
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        // El UUID mantiene la misma combinación al reciclar la tarjeta o reiniciar la app.
+        Canvas { context, size in
+            let bounds = CGRect(origin: .zero, size: size)
+            let first = Int(seed) % 4
+            let count = seed & 12 == 0 ? 3 : 2
+            let step = count == 3 ? 1 : 1 + Int(seed >> 4) % 3
+            for index in 0..<count {
+                let corner = (first + index * step) % 4
+                let point = CGPoint(x: corner.isMultiple(of: 2) ? 0 : size.width,
+                                    y: corner < 2 ? 0 : size.height)
+                drawMosaic(in: &context, near: point, bounds: bounds, color: color, reach: 160, seed: seed)
+            }
+        }
+        .opacity(0.63 * min(1, max(0, (Double(progress) - 0.94) / 0.06)))
+    }
+}
+
 private struct EngravingGlint: View {
     let color: Color
     let reduceMotion: Bool
@@ -255,18 +290,25 @@ private struct EngravingGlint: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: reduceMotion)) { timeline in
             let elapsed = max(0, timeline.date.timeIntervalSince(start))
-            let phase = reduceMotion ? 0.125 : (elapsed / 12).truncatingRemainder(dividingBy: 1)
+            let phase = reduceMotion ? 0.125 : (elapsed / 3).truncatingRemainder(dividingBy: 1)
             Canvas { context, size in
                 let rect = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
                 let border = RoundedRectangle(cornerRadius: 27.5, style: .continuous).path(in: rect)
                 let perimeter = max(1, 2 * (rect.width + rect.height) - 48)
+                // El reflejo se desvanece lentamente y reaparece al cambiar el ángulo.
+                if !reduceMotion {
+                    let offset = (phase - 0.62).remainder(dividingBy: 0.5)
+                    let width = offset < 0 ? 0.22 : 0.12
+                    let t = min(1.0, abs(offset) / width)
+                    context.opacity = 0.04 + 0.96 * t * t * (3 - 2 * t)
+                }
                 let position = CGFloat(phase)
                 if let point = border.trimmedPath(from: 0, to: max(0.0001, position)).currentPoint {
-                    drawMosaic(in: &context, near: point, bounds: rect)
+                    drawMosaic(in: &context, near: point, bounds: rect, color: color)
                 }
                 // Superponer trazos cortos suaviza los extremos incluso al pasar por una esquina.
                 for step in 1...14 {
-                    let radius = CGFloat(step) * 7 / perimeter
+                    let radius = CGFloat(step) * 9 / perimeter
                     let lower = CGFloat(phase) - radius
                     let upper = CGFloat(phase) + radius
                     func stroke(_ from: CGFloat, _ to: CGFloat) {
@@ -280,30 +322,36 @@ private struct EngravingGlint: View {
             }
         }
     }
+}
 
-    // Los rombos permanecen fijos. Solo cambia la intensidad al pasar el reflejo.
-    private func drawMosaic(in context: inout GraphicsContext, near point: CGPoint, bounds: CGRect) {
-        let reach: CGFloat = 112
-        let row = Int(point.y / 8)
-        let column = Int(point.x / 16)
-        for i in (row - 14)...(row + 14) {
-            for j in (column - 7)...(column + 7) {
-                let x = CGFloat(j * 16 + (i.isMultiple(of: 2) ? 0 : 8))
-                let y = CGFloat(i * 8)
-                let distance = hypot(x - point.x, y - point.y)
-                guard distance < reach, bounds.contains(CGPoint(x: x, y: y)) else { continue }
-                let falloff = 1 - distance / reach
-                let opacity = Double(falloff * falloff) * ((i + j).isMultiple(of: 3) ? 0.11 : 0.055)
-                var tile = Path()
-                tile.move(to: CGPoint(x: x, y: y - 6))
-                tile.addLine(to: CGPoint(x: x + 6, y: y))
-                tile.addLine(to: CGPoint(x: x, y: y + 6))
-                tile.addLine(to: CGPoint(x: x - 6, y: y))
-                tile.closeSubpath()
-                context.fill(tile, with: .color(color.opacity(opacity)))
-            }
+// Los rombos permanecen fijos. Solo cambia la intensidad al pasar el reflejo.
+private func drawMosaic(in context: inout GraphicsContext, near point: CGPoint, bounds: CGRect, color: Color, reach: CGFloat = 112, seed: UInt8? = nil) {
+    let rows = Int(ceil(reach / 8))
+    let columns = Int(ceil(reach / 16))
+    let row = Int(point.y / 8)
+    let column = Int(point.x / 16)
+    for i in (row - rows)...(row + rows) {
+        for j in (column - columns)...(column + columns) {
+            let x = CGFloat(j * 16 + (i.isMultiple(of: 2) ? 0 : 8))
+            let y = CGFloat(i * 8)
+            let distance = hypot(x - point.x, y - point.y)
+            guard distance < reach, bounds.contains(CGPoint(x: x, y: y)) else { continue }
+            let falloff = 1 - distance / reach
+            let opacity = Double(falloff * falloff) * ((i + j).isMultiple(of: 3) ? 0.11 : 0.055)
+            let tint = seed.map { ReadingTheme.mosaicColor(row: i, column: j, seed: $0) } ?? color
+            context.fill(mosaicTile(x: x, y: y), with: .color(tint.opacity(opacity)))
         }
     }
+}
+
+func mosaicTile(x: CGFloat, y: CGFloat) -> Path {
+    var tile = Path()
+    tile.move(to: CGPoint(x: x, y: y - 6))
+    tile.addLine(to: CGPoint(x: x + 6, y: y))
+    tile.addLine(to: CGPoint(x: x, y: y + 6))
+    tile.addLine(to: CGPoint(x: x - 6, y: y))
+    tile.closeSubpath()
+    return tile
 }
 
 private struct PassageIndicator: View {
