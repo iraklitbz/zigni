@@ -1,6 +1,6 @@
 import { artPolicy } from "./art-policy.js";
 const director = "gpt-6.1-terra";
-const illustrator = "gpt-image-2.6-sunburst";
+export const illustrator = "gpt-image-2.6-sunburst";
 
 async function openai(key, endpoint, body) {
   const response = await fetch("https://api.openai.com/v1/" + endpoint, {

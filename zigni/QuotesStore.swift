@@ -8,6 +8,8 @@ import Foundation
 struct QuotesStore {
     private(set) var quotes: [Quote] = []
     private(set) var index: BookIndex
+    private(set) var books: BookIndex
+    private(set) var authors: BookIndex
     private(set) var loadFailed = false
     private let saveURL: URL
 
@@ -31,6 +33,8 @@ struct QuotesStore {
             loadFailed = true
         }
         index = BookIndex(quotes)
+        books = BookIndex(quotes.filter { $0.kind == .book })
+        authors = BookIndex(quotes.filter { $0.kind == .author })
     }
 
     private static func identity(_ card: Quote) -> String {
@@ -188,5 +192,7 @@ struct QuotesStore {
         try JSONEncoder().encode(next).write(to: saveURL, options: .atomic)
         quotes = next
         index = BookIndex(next)
+        books = BookIndex(next.filter { $0.kind == .book })
+        authors = BookIndex(next.filter { $0.kind == .author })
     }
 }

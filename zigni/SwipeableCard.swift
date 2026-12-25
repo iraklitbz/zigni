@@ -194,15 +194,37 @@ struct ExpandedCardBack: View {
 
             if offersMatching {
                 identificationView
-            } else if isAuthor || manualTitle {
-                VStack(spacing: 12) {
-                    Text(bookTitle).font(.system(.title, design: .serif))
-                    if isAuthor {
-                        Text("AUTOR").font(.caption).tracking(2.5).foregroundStyle(titleColor)
+            } else if isAuthor {
+                let portraits = AuthorPortraits.shared
+                VStack(spacing: 20) {
+                    if portraits.profile(bookTitle) == nil && portraits.loading(bookTitle) {
+                        BookshelfLoader()
+                    }
+                    Text(bookTitle)
+                        .font(.system(.title, design: .serif))
+                        .foregroundStyle(quoteColor)
+                        .multilineTextAlignment(.center)
+                    if let article = portraits.profile(bookTitle)?.article {
+                        Link(destination: article) {
+                            Label("Más info", systemImage: "arrow.up.right")
+                                .font(.system(.body, design: .serif))
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityLabel("Más información en Wikipedia")
+                    }
+                    if let failure = portraits.failure(bookTitle) {
+                            #if DEBUG
+                            Text(failure).font(.caption).foregroundStyle(.secondary)
+                            #endif
+                        Button("Reintentar") { portraits.open(bookTitle) }
                     }
                 }
-                .multilineTextAlignment(.center)
+                .foregroundStyle(titleColor)
                 .padding(34)
+            } else if manualTitle {
+                Text(bookTitle).font(.system(.title, design: .serif))
+                    .multilineTextAlignment(.center)
+                    .padding(34)
             } else if isLoading {
                 BookIntro(title: bookTitle)
                     .transition(.opacity)
@@ -242,6 +264,7 @@ struct ExpandedCardBack: View {
                 }
         )
         .task(id: [String(attempt), choice?.id ?? "", String(offersMatching)]) {
+            if isAuthor { AuthorPortraits.shared.open(bookTitle); return }
             if let sharedSynopsis, !sharedSynopsis.isEmpty {
                 bookInfo = BookInfo(authors: choice?.authors ?? "", description: sharedSynopsis,
                                     coverURL: nil, detailsUnavailable: false)

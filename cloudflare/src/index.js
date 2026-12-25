@@ -1,3 +1,4 @@
+import { authors } from "./authors.js";
 import { synopsis } from "./synopsis.js";
 import { generate, version } from "./generate.js";
 
@@ -6,6 +7,10 @@ const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (pathname === "/api/authors" || pathname.startsWith("/api/authors/")) {
+      try { return await authors(request, env); }
+      catch { return Response.json({error:"Author unavailable"}, {status:503}); }
+    }
     if (pathname === "/api/editorial" && request.method === "GET") {
       try {
         const { results } = await env.DB.prepare(
