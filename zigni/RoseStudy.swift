@@ -5,6 +5,12 @@ import Security
 #endif
 
 struct RoseStudy: Codable {
+    static let writer: RoseStudy? = {
+        guard let url = Bundle.main.url(forResource: "WriterStudy", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(RoseStudy.self, from: data)
+    }()
+
     let source: String
     let ink: Layer
     let shade: Layer
@@ -249,7 +255,7 @@ extension CGContext {
 
 extension Quote {
     var specialEngraving: RoseStudy? {
-        guard kind == .book else { return nil }
+        if kind == .author { return RoseStudy.writer }
         return EditorialCatalog.shared.drawing(for: self)
     }
 }

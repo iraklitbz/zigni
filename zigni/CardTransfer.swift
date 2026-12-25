@@ -9,7 +9,9 @@ struct CardTransfer: Codable, Identifiable {
 
     static func export(_ original: Quote) async throws -> URL {
         var card = original
-        if let special = card.specialEngraving { card.sharedDrawing = try JSONEncoder().encode(special) }
+        if card.kind == .book, let special = card.specialEngraving {
+            card.sharedDrawing = try JSONEncoder().encode(special)
+        }
         if card.kind == .book && !card.usesQuill {
             let metadata = await BookService.shared.localMetadata(for: [original])[original.id]
             if card.sharedSynopsis == nil, let info = metadata, !info.description.isEmpty {
