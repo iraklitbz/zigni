@@ -9,6 +9,19 @@ struct PassageReorder {
     let initialScroll: CGFloat
     var fingerY: CGFloat
     var target: Int
+    var landingOffset: CGFloat?
+
+    mutating func settle(frames: [CGRect], cancelled: Bool) {
+        if cancelled || !frames.indices.contains(target) || !frames.indices.contains(source) {
+            target = source
+            landingOffset = 0
+            return
+        }
+        // Al bajar, el borde inferior ocupa el lugar del borde inferior de destino.
+        landingOffset = target > source
+            ? frames[target].maxY - frames[source].maxY
+            : frames[target].minY - frames[source].minY
+    }
 
     var translation: CGFloat { fingerY - originY }
 
@@ -27,7 +40,7 @@ struct PassageReorder {
     }
 
     func offset(index: Int, scroll: CGFloat, stride: CGFloat) -> CGFloat {
-        if index == source { return translation + scroll - initialScroll }
+        if index == source { return landingOffset ?? (translation + scroll - initialScroll) }
         if source < index && index <= target { return -stride }
         if target <= index && index < source { return stride }
         return 0

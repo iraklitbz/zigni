@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct SharedQuote: Identifiable {
-    let title: String
+    let book: Quote
+    var title: String { book.bookTitle }
     let passage: Passage
     var id: UUID { passage.id }
     var text: String {
@@ -10,12 +11,13 @@ struct SharedQuote: Identifiable {
 }
 
 struct QuoteShareView: View {
+    @Environment(\.colorScheme) private var scheme
     let item: SharedQuote
     @Environment(\.dismiss) private var dismiss
     @State private var artwork: Image?
     @State private var rendered = false
-    private let gold = Color(red: 0.79, green: 0.66, blue: 0.49)
-    private let paper = Color(red: 0.11, green: 0.094, blue: 0.082)
+    private let gold = ReadingTheme.bronze
+    private let paper = ReadingTheme.paper
 
     var body: some View {
         VStack(spacing: 22) {
@@ -33,7 +35,7 @@ struct QuoteShareView: View {
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
-                .foregroundStyle(.black)
+                .foregroundStyle(ReadingTheme.paper)
             } else if rendered {
                 ScrollView {
                     Text(item.text).font(.system(.title3, design: .serif)).lineSpacing(6)
@@ -50,38 +52,75 @@ struct QuoteShareView: View {
         }
         .padding(24)
         .tint(gold)
-        .preferredColorScheme(.dark)
+        .presentationBackground(ReadingTheme.background)
         .presentationDragIndicator(.visible)
         .task {
-            artwork = render()
+            var drawing: RoseStudy?
+            if item.book.usesQuill {
+                drawing = EngravingLoader.quill
+            } else if let received = item.book.specialEngraving ?? item.book.receivedDrawing {
+                drawing = received
+            } else if item.book.kind == .book {
+                drawing = await RoseStudy.load(title: item.book.artKey, workID: nil)
+            }
+            guard !Task.isCancelled else { return }
+            artwork = render(drawing: drawing)
             rendered = true
         }
     }
 
-    private func render() -> Image? {
+    private func render(drawing: RoseStudy?) -> Image? {
+        let key = item.book.artKey
+        let bundled = BookEngraving.matches(key) && !(RoseStudy.testingAstra && BookEngraving.isRose(key))
+        let illustrated = item.book.kind == .book && (drawing != nil || bundled)
+        let engraving = BookEngraving(title: key, rose: drawing, progress: 1, seed: item.book.id.uuid.0)
         // Medir el texto completo antes de exportar para evitar recortes.
         for size in [26.0, 23, 20, 17, 15] {
             let content = VStack(alignment: .leading, spacing: 18) {
-                Text("“").font(.system(size: 62, design: .serif))
-                    .foregroundStyle(gold).frame(height: 40)
+                if !illustrated {
+                    Text("“").font(.system(size: 62, design: .serif))
+                        .foregroundStyle(gold).frame(height: 40)
+                }
                 Text(item.passage.text)
                     .font(.system(size: size, design: .serif))
                     .lineSpacing(5)
-                    .foregroundStyle(Color(red: 0.94, green: 0.91, blue: 0.86))
+                    .foregroundStyle(ReadingTheme.exportInk)
                 if !item.title.isEmpty {
                     Rectangle().fill(gold).frame(width: 32, height: 1)
-                    Text(item.title.uppercased())
-                        .font(.system(size: 11, design: .monospaced))
-                        .tracking(1.6).foregroundStyle(gold)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.title)
+                            .font(.system(size: 15, weight: .medium, design: .serif))
+                            .foregroundStyle(gold)
+                        if let author = item.book.choice?.authors, !author.isEmpty {
+                            Text(author.uppercased())
+                                .font(.system(size: 10, design: .monospaced))
+                                .tracking(1.4)
+                                .foregroundStyle(gold)
+                        }
+                    }
                 }
             }
             .frame(width: 288, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             guard let measurement = ImageRenderer(content: content).uiImage,
                   measurement.size.height <= 378 else { continue }
-            let renderer = ImageRenderer(content: content
-                .frame(width: 360, height: 450)
-                .background(paper.gradient))
+            let available = 378 - measurement.size.height - 12
+            let above = illustrated && available >= 100
+            let poster = VStack(spacing: 12) {
+                if above {
+                    engraving.frame(width: 320, height: min(200, available))
+                }
+                content
+            }
+            .frame(width: 360, height: 450)
+            .background {
+                if illustrated && !above {
+                    engraving.frame(width: 320, height: 210).opacity(0.23)
+                }
+            }
+            .background(paper.gradient)
+            .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: poster)
             renderer.scale = 3
             if let image = renderer.uiImage { return Image(uiImage: image) }
         }

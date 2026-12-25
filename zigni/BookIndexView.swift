@@ -5,7 +5,7 @@ struct BookIndexView: View {
     @Binding var currentID: UUID?
     @GestureState private var touched: Int?
     @State private var lastSection: Int?
-    private let tint = Color(red: 0.79, green: 0.66, blue: 0.49)
+    private let tint = ReadingTheme.bronze
 
     var body: some View {
         GeometryReader { geo in
@@ -19,7 +19,7 @@ struct BookIndexView: View {
                     let available = index.firstCard(in: slot) != nil
                     Text(BookIndex.letters[slot])
                         .font(.system(size: min(11, step * 0.82), weight: selected ? .bold : .medium, design: .rounded))
-                        .foregroundStyle(selected ? .white : tint.opacity(available ? 0.95 : 0.38))
+                        .foregroundStyle(selected ? ReadingTheme.ink : tint.opacity(available ? 0.95 : 0.38))
                         .frame(width: 32, height: step)
                         .background {
                             if selected {
@@ -50,7 +50,7 @@ struct BookIndexView: View {
                 if let touched {
                     Text(BookIndex.letters[touched])
                         .font(.system(size: 24, weight: .medium, design: .serif))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ReadingTheme.ink)
                         .frame(width: 48, height: 48)
                         .background(.ultraThinMaterial, in: Circle())
                         .offset(x: -38, y: (CGFloat(touched) + 0.5) * step - 24)

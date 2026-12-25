@@ -8,9 +8,13 @@ import SwiftUI
 struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var store       = QuotesStore()
-    @State private var fontReady = false
-    @State private var titleReady = false
     @State private var draft = Quote(passages: [])
+    @AppStorage(ReadingTheme.preference) private var daytime = false
+    @State private var outgoing: CardFileSheet?
+    @State private var incoming: CardTransfer?
+    @State private var transferError = false
+    @State private var searching = false
+    @State private var showingSettings = false
     @State private var showingEditor = false
     @State private var saveFailed = false
     @State private var scrolledID: Quote.ID?
@@ -21,99 +25,132 @@ struct ContentView: View {
     @State private var cardError = false
 
     // ── Flip / expansión del dorso ────────────────────────────────────
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var checkedArt: Set<String> = []
+    @State private var loadingArt: Set<String> = []
+    @State private var artRevision: [String: Int] = [:]
+
+    private var pendingKey: String {
+        "pendingDrawings." + RoseStudy.drawingVersion
+    }
+
+    private var pendingArt: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: pendingKey) as? [String: String] ?? [:] }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: pendingKey) }
+    }
+
+    private func refreshArt() async {
+        let titles = Set(store.quotes.filter { $0.kind == .book && !$0.usesQuill && $0.specialEngraving == nil && $0.sharedDrawing == nil }.map(\.artKey))
+        var chosen: [String: String] = [:]
+        for card in store.quotes { chosen[card.artKey] = card.choice?.id }
+        pendingArt = pendingArt.filter { titles.contains($0.key) }
+        let pending = pendingArt
+        // Primero las solicitudes interrumpidas. Revisar fichas antiguas una vez por sesión.
+        var queue = Array(pending.keys) + Array(titles.subtracting(pending.keys).subtracting(checkedArt))
+        for delay in [0, 5, 15, 30, 60] {
+            guard !queue.isEmpty else { return }
+            if delay > 0 {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            }
+            for title in queue {
+                guard !Task.isCancelled else { return }
+                let id = pendingArt[title] ?? chosen[title]
+                if pendingArt[title] == nil {
+                    guard !checkedArt.contains(title), !BookEngraving.matches(title) || BookEngraving.isRose(title),
+                          await RoseStudy.load(title: title, workID: nil) == nil else { continue }
+                }
+                let workID: String?
+                if let id { workID = id }
+                else if BookEngraving.isRose(title) { workID = "OL8996439W" }
+                else { workID = await BookService.shared.cachedWorkID(title: title) }
+                guard let workID, !Task.isCancelled else { continue }
+                let revision = artRevision[title, default: 0]
+                // Sin BookInfo solo se permite GET, nunca generar otra ilustración.
+                let drawing = await RoseStudy.load(title: title, workID: workID)
+                guard !Task.isCancelled else { return }
+                checkedArt.insert(title)
+                if drawing != nil, revision == artRevision[title, default: 0] {
+                    pendingArt[title] = nil
+                    artRevision[title, default: 0] += 1
+                }
+            }
+            queue = pending.keys.filter { pendingArt[$0] != nil }
+        }
+    }
+
+    private func requestArt(_ title: String, info: BookInfo) {
+        let rose = BookEngraving.isRose(title)
+        guard rose || !BookEngraving.matches(title),
+              let id = rose ? "OL8996439W" : info.workID,
+              loadingArt.insert(title).inserted else { return }
+        pendingArt[title] = id
+        let revision = artRevision[title, default: 0]
+        // La descarga sobrevive al cierre de la ficha y al reciclado de la tarjeta.
+        Task {
+            defer { loadingArt.remove(title) }
+            if await RoseStudy.load(title: title, workID: id, info: info) != nil {
+                pendingArt[title] = nil
+                if revision == artRevision[title, default: 0] { artRevision[title, default: 0] += 1 }
+            }
+        }
+    }
     @State private var flippedCardID: Quote.ID? = nil   // qué tarjeta está girada
     @State private var expandedCardID: Quote.ID? = nil  // qué tarjeta está expandida a pantalla completa
 
     // ── Modo edición ──────────────────────────────────────────────────
     @State private var editingIsNew = false
+    @State private var editorCanAdd = false
+    @State private var addRequest = false
 
-    private let bgColor     = Color(red: 0.071, green: 0.059, blue: 0.051)
-    private let accentColor = Color(red: 0.48,  green: 0.384, blue: 0.282)
+    private let bgColor     = ReadingTheme.background
 
     var body: some View {
         // ignoresSafeArea aquí para que geo.size.height = pantalla completa
         GeometryReader { geo in
-            let cardH = geo.size.height * 0.84
+            let layout = LibraryLayout(height: geo.size.height)
             let indexed = store.index.sections.count > 1
             let inset: CGFloat = indexed ? 14 : 0
 
             ZStack {
                 bgColor.ignoresSafeArea()
 
-                // ── Carrusel ──────────────────────────────────────────
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(store.index.cards) { quote in
-                            SwipeableCard(
-                                cardWidth: geo.size.width - inset,
-                                cardHeight: cardH,
-                                canPage: quote.passageCount > 1,
-                                bookTitle: quote.bookTitle,
-                                isFlipped: flipBinding(for: quote.id),
-                                onFlipComplete: {
-                                    guard flippedCardID == quote.id else { return }
-                                    withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.36, bounce: 0.04)) {
-                                        expandedCardID = quote.id
-                                    }
+                LibraryCarousel(cards: store.index.cards, layout: layout, indexWidth: inset,
+                                currentID: $scrolledID, settingsAvailable: !store.loadFailed,
+                                openSettings: { showingSettings = true }, openSearch: { searching = true }) { quote in
+                    SwipeableCard(
+                        cardWidth: geo.size.width - inset,
+                        canPage: quote.passageCount > 1,
+                        isFlipped: flipBinding(for: quote.id)
+                    ) {
+                        CardView(
+                            quote: quote,
+                            showingBack: flippedCardID == quote.id,
+                            artRevision: artRevision[quote.artKey, default: 0],
+                            drawingArt: quote.kind == .book && loadingArt.contains(quote.artKey),
+                            memory: memory?.id == quote.id ? memory?.passage : nil
+                        ) {
+                            openEditor(quote)
+                        }
+                        .contextMenu {
+                            Button {
+                                Task {
+                                    do { outgoing = CardFileSheet(url: try await CardTransfer.export(quote)) }
+                                    catch { transferError = true }
                                 }
-                            ) {
-                                CardView(quote: quote, fontReady: fontReady, titleReady: titleReady, memory: memory?.id == quote.id ? memory?.passage : nil)
-                                    .contextMenu {
-                                        Button(role: .destructive) {
-                                            deleteCard(quote)
-                                        } label: {
-                                            Label("Eliminar libro y sus citas", systemImage: "trash")
-                                        }
-                                    }
-                                    .onTapGesture {
-                                        draft = quote
-                                        editingIsNew = false
-                                        showingEditor = true
-                                    }
+                            } label: {
+                                Label("Compartir tarjeta", systemImage: "square.and.arrow.up")
                             }
-                            .frame(height: cardH)
-                            .scrollTransition(
-                                .interactive
-                            ) { [reduceMotion] content, phase in
-                                let distance = abs(phase.value)
-                                return content
-                                    .scaleEffect(reduceMotion ? 1 : 1 - 0.07 * distance)
-                                    .opacity(1 - 0.42 * distance)
+                            Button(role: .destructive) {
+                                deleteCard(quote)
+                            } label: {
+                                Label("Eliminar libro y sus citas", systemImage: "trash")
                             }
                         }
                     }
-                    .scrollTargetLayout()
                 }
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $scrolledID, anchor: .center)
-                .padding(.trailing, inset)
-                .contentMargins(
-                    .vertical,
-                    (geo.size.height - cardH) / 2,
-                    for: .scrollContent
-                )
-                // El ScrollView ocupa toda la pantalla incluidas safe areas
-                .ignoresSafeArea()
+                .allowsHitTesting(flippedCardID == nil && !searching)
 
-                // ── Degradados: capas independientes que cubren la pantalla entera ──
-                // Así no hay corte visual en el notch ni en el home indicator
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [bgColor, bgColor.opacity(0)],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: 130)
-                    Spacer()
-                    LinearGradient(
-                        colors: [bgColor.opacity(0), bgColor],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: 130)
-                }
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-
-                if indexed && expandedCardID == nil && flippedCardID == nil {
+                if indexed && expandedCardID == nil && flippedCardID == nil && !searching {
                     BookIndexView(index: store.index, currentID: $scrolledID)
                         .frame(height: min(560, geo.size.height * 0.68))
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -124,20 +161,38 @@ struct ContentView: View {
                 if let eid = flippedCardID,
                    let eq  = store.quotes.first(where: { $0.id == eid }) {
                     let expanded = expandedCardID == eid
-                    ExpandedCardBack(bookTitle: eq.bookTitle) {
+                    let last = eid == store.index.cards.last?.id
+                    ExpandedCardBack(onWork: { if eq.specialEngraving == nil && eq.sharedDrawing == nil { requestArt(eq.artKey, info: $0) } },
+                                     sharedSynopsis: eq.sharedSynopsis,
+                                     bookTitle: eq.bookTitle, choice: eq.choice,
+                                     isAuthor: eq.kind == .author, manualTitle: eq.usesQuill,
+                                     offersMatching: eq.offersMatching,
+                                     identify: { identify(eq, as: $0) }) {
                         withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.42, bounce: 0.06)) {
                             flippedCardID  = nil
                             expandedCardID = nil
                         }
                     }
                     .id(eid)
+                    // La ficha se presenta aunque SwiftUI interrumpa el giro de la tarjeta.
+                    // La consulta de ExpandedCardBack corre en paralelo desde el inicio.
+                    .task(id: eid) {
+                        if !reduceMotion {
+                            do { try await Task.sleep(for: .milliseconds(330)) } catch { return }
+                        }
+                        guard !Task.isCancelled, flippedCardID == eid else { return }
+                        withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.36, bounce: 0.04)) {
+                            expandedCardID = eid
+                        }
+                    }
                     .ignoresSafeArea()
                     .mask {
                         let full = expanded || reduceMotion
                         RoundedRectangle(cornerRadius: full ? 0 : 28, style: .continuous)
                             .padding(.leading, full ? 0 : 18)
                             .padding(.trailing, full ? 0 : 18 + inset)
-                            .padding(.vertical, full ? 0 : (geo.size.height - cardH) / 2)
+                            .padding(.top, full ? 0 : (last ? layout.lastTop : layout.edge))
+                            .padding(.bottom, full ? 0 : (last ? layout.footerHeight : layout.edge))
                     }
                     .opacity(expanded ? 1 : 0)
                     .allowsHitTesting(expanded)
@@ -145,40 +200,49 @@ struct ContentView: View {
                     .transition(.opacity)
                     .zIndex(10)
                 }
-
-                // ── Botón "+" ─────────────────────────────────────────
-                if !showingEditor && expandedCardID == nil && !store.loadFailed {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            Button { enterCreateMode() } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 20, weight: .medium))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 48, height: 48)
-                                    .background(accentColor.gradient, in: Circle())
-                                    .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
-                            }
-                            .accessibilityLabel("Nueva cita")
-                            .padding(.bottom, 24)
-                            .padding(.trailing, 32)
-                        }
-                    }
-                    .ignoresSafeArea()
-                    .transition(.opacity.animation(.easeInOut(duration: 0.25)))
-                }
             }
         }
         .ignoresSafeArea()
-        .preferredColorScheme(.dark)
-        .task { fontReady = await CardTypeface.passage.load() }
-        .task { titleReady = await CardTypeface.title.load() }
+        .background {
+            FloatingAddButton(
+                daytime: daytime,
+                visible: outgoing == nil && incoming == nil && !searching && !showingSettings && flippedCardID == nil && !store.loadFailed && !saveFailed && !cardError
+                    && (!showingEditor || editorCanAdd),
+                action: {
+                    if showingEditor {
+                        guard editorCanAdd else { return }
+                        editorCanAdd = false
+                        addRequest = true
+                    } else {
+                        enterCreateMode()
+                    }
+                }
+            )
+        }
+        .overlay {
+            if store.index.cards.isEmpty && !store.loadFailed {
+                EmptyLibraryView(openSettings: { showingSettings = true }, create: enterCreateMode)
+            }
+        }
+        .overlay {
+            if searching {
+                LibrarySearchView(cards: store.index.cards, close: { searching = false }) { quote in
+                    searching = false
+                    scrolledID = quote.id
+                    openEditor(quote)
+                }
+            }
+        }
+        .preferredColorScheme(daytime ? .light : .dark)
         .overlay {
             if store.loadFailed {
                 ContentUnavailableView("No se pudieron leer tus citas", systemImage: "book.closed",
                     description: Text("El archivo original se conserva. Vuelve a abrir la app para reintentar."))
             }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active, !store.loadFailed else { return }
+            await refreshArt()
         }
         .onAppear {
             guard !hasLaunched, !store.loadFailed else { return }
@@ -187,15 +251,13 @@ struct ContentView: View {
             if launches.isMultiple(of: 3), let found = store.rediscover() {
                 memory = found
                 scrolledID = found.id
-            } else {
-                enterCreateMode()
             }
         }
         .onChange(of: scrolledID) { _, id in
             if let id, id != memory?.id { memory = nil }
         }
         .overlay(alignment: .bottomLeading) {
-            if let removed, flippedCardID == nil {
+            if let removed, flippedCardID == nil, !searching {
                 Button { undoDelete(removed) } label: {
                     Label("Deshacer", systemImage: "arrow.uturn.backward")
                         .font(.subheadline.weight(.medium))
@@ -218,17 +280,73 @@ struct ContentView: View {
         .alert("No se pudo actualizar la biblioteca", isPresented: $cardError) {
             Button("Aceptar", role: .cancel) {}
         }
-        .sheet(isPresented: $showingEditor, onDismiss: saveDraft) {
-            EditView(draft: $draft, isNewQuote: editingIsNew)
-                .presentationBackground(bgColor)
-                .presentationDetents([.large])
+        .onOpenURL { url in
+            do {
+                guard !store.loadFailed else { throw CocoaError(.fileReadCorruptFile) }
+                incoming = try CardTransfer.read(url)
+            } catch { transferError = true }
+        }
+        .sheet(item: $outgoing) { file in file }
+        .sheet(item: $incoming) { packet in
+            CardImportPreview(card: packet.card, plan: store.importPlan(for: packet.card)) { selection in
+                do {
+                    let id = try store.importCard(packet.card, selection: selection)
+                    flippedCardID = nil
+                    expandedCardID = nil
+                    searching = false
+                    memory = nil
+                    scrolledID = id
+                    incoming = nil
+                } catch {
+                    incoming = nil
+                    transferError = true
+                }
+            }
+        }
+        .alert("No se pudo procesar la tarjeta", isPresented: $transferError) {
+            Button("Aceptar", role: .cancel) {}
+        } message: {
+            Text("Comprueba que el archivo .zigni sea válido y que tengas espacio disponible.")
+        }
+        .sheet(isPresented: $showingSettings) {
+            SettingsView(daytime: $daytime)
+                .presentationBackground(ReadingTheme.background)
                 .presentationDragIndicator(.hidden)
                 .presentationCornerRadius(28)
+        }
+        .fullScreenCover(isPresented: $showingEditor, onDismiss: saveDraft) {
+            EditView(draft: $draft, isNewQuote: editingIsNew,
+                     showFirstPassageHint: editingIsNew && store.quotes.isEmpty,
+                     canAdd: $editorCanAdd, addRequest: $addRequest)
+                .presentationBackground(bgColor)
         }
         .alert("No se pudo guardar la cita", isPresented: $saveFailed) {
             Button("Reintentar") { saveDraft() }
             Button("Volver al borrador") { showingEditor = true }
         }
+    }
+
+    private func identify(_ quote: Quote, as selection: Quote.Identification) {
+        guard flippedCardID == quote.id, quote.offersMatching else { return }
+        var updated = quote
+        updated.identify(as: selection)
+        do {
+            guard let savedID = try store.commit(updated) else { return }
+            // La fusión con un libro existente puede cambiar el identificador de tarjeta.
+            memory = nil
+            scrolledID = savedID
+            flippedCardID = savedID
+            expandedCardID = savedID
+        } catch {
+            cardError = true
+        }
+    }
+
+    private func openEditor(_ quote: Quote) {
+        draft = quote
+        editorCanAdd = true
+        editingIsNew = false
+        showingEditor = true
     }
 
     private func deleteCard(_ quote: Quote) {
@@ -263,11 +381,14 @@ struct ContentView: View {
 
     private func enterCreateMode() {
         draft = Quote(passages: [])
+        editorCanAdd = false
+        draft.manualTitle = true
         editingIsNew = true
         showingEditor = true
     }
 
     private func saveDraft() {
+        addRequest = false
         do {
             if let id = try store.commit(draft) {
                 memory = nil

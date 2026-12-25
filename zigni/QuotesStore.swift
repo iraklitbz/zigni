@@ -14,13 +14,39 @@ struct QuotesStore {
     init(saveURL: URL = URL.documentsDirectory.appendingPathComponent("zigni_quotes.json")) {
         self.saveURL = saveURL
         do {
-            quotes = try JSONDecoder().decode([Quote].self, from: Data(contentsOf: saveURL))
+            let saved = try JSONDecoder().decode([Quote].self, from: Data(contentsOf: saveURL))
+            var positions: [String: Int] = [:]
+            for card in saved {
+                let key = Self.identity(card)
+                if let position = positions[key] {
+                    Self.merge(card, into: &quotes[position], preferIncoming: false)
+                } else {
+                    if !key.isEmpty { positions[key] = quotes.count }
+                    quotes.append(card)
+                }
+            }
         } catch CocoaError.fileReadNoSuchFile {
-            quotes = Self.defaultQuotes
+            quotes = []
         } catch {
             loadFailed = true
         }
         index = BookIndex(quotes)
+    }
+
+    private static func identity(_ card: Quote) -> String {
+        if let choice = card.choice { return "work:" + choice.id }
+        let name = card.bookTitle.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+        let namespace = card.usesQuill ? "manual" : card.kind.rawValue
+        return name.isEmpty ? "" : namespace + ":" + name
+    }
+
+    private static func merge(_ incoming: Quote, into book: inout Quote, preferIncoming: Bool) {
+        book.declinedMatching = book.declinedMatching || incoming.declinedMatching
+        book.passages.append(contentsOf: incoming.passages)
+        if let favorite = incoming.featuredPassageID, preferIncoming || book.featuredPassageID == nil {
+            book.featuredPassageID = favorite
+        }
+        book.updatedAt = max(book.updatedAt, incoming.updatedAt)
     }
 
     /// Solo publica cambios después de escribirlos en disco.
@@ -36,7 +62,18 @@ struct QuotesStore {
 
         var next = quotes
         let empty = card.bookTitle.isEmpty && card.passages.isEmpty
-        if let index = next.firstIndex(where: { $0.id == card.id }) {
+        let key = Self.identity(card)
+        if !key.isEmpty, let target = next.firstIndex(where: {
+            $0.id != card.id && Self.identity($0) == key
+        }) {
+            var existing = next.remove(at: target)
+            next.removeAll { $0.id == card.id }
+            Self.merge(card, into: &existing, preferIncoming: true)
+            existing.updatedAt = Date()
+            next.insert(existing, at: 0)
+            try persist(next)
+            return existing.id
+        } else if let index = next.firstIndex(where: { $0.id == card.id }) {
             if empty {
                 next.remove(at: index)
             } else {
@@ -46,15 +83,6 @@ struct QuotesStore {
             }
         } else {
             guard !empty else { return nil }
-            if !card.bookTitle.isEmpty, let index = next.firstIndex(where: {
-                $0.bookTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .caseInsensitiveCompare(card.bookTitle) == .orderedSame
-            }) {
-                var existing = next.remove(at: index)
-                existing.passages.append(contentsOf: card.passages)
-                if let featured = card.featuredPassageID { existing.featuredPassageID = featured }
-                card = existing
-            }
             card.updatedAt = Date()
             next.insert(card, at: 0)
         }
@@ -73,6 +101,11 @@ struct QuotesStore {
 
     mutating func restoreCard(_ card: Quote) throws {
         guard !quotes.contains(where: { $0.id == card.id }) else { return }
+        let key = Self.identity(card)
+        if !key.isEmpty && quotes.contains(where: { Self.identity($0) == key }) {
+            try commit(card)
+            return
+        }
         try persist([card] + quotes)
     }
 
@@ -84,45 +117,76 @@ struct QuotesStore {
         }.randomElement()
     }
 
+    func importTarget(for card: Quote) -> Quote? {
+        let key = Self.identity(card)
+        return quotes.first { !key.isEmpty && Self.identity($0) == key }
+    }
+
+    struct ImportPlan {
+        let existing: Quote?
+        let available: Set<Int>
+        let saved: Set<Int>
+
+        init(card: Quote, existing: Quote?) {
+            self.existing = existing
+            func key(_ text: String) -> String {
+                text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            }
+            let local = Set(existing?.passages.map { key($0.text) } ?? [])
+            var seen = Set<String>()
+            var fresh = Set<Int>()
+            var duplicates = Set<Int>()
+            for (index, passage) in card.passages.enumerated() {
+                let text = key(passage.text)
+                if local.contains(text) { duplicates.insert(index) }
+                else if !text.isEmpty && seen.insert(text).inserted { fresh.insert(index) }
+            }
+            available = fresh
+            saved = duplicates
+        }
+    }
+
+    func importPlan(for card: Quote) -> ImportPlan {
+        ImportPlan(card: card, existing: importTarget(for: card))
+    }
+
+    mutating func importCard(_ card: Quote, selection: Set<Int>? = nil) throws -> UUID {
+        let plan = importPlan(for: card)
+        let selected = plan.available.intersection(selection ?? plan.available)
+        if selected.isEmpty {
+            if let existing = plan.existing { return existing.id }
+            guard card.passages.isEmpty && !card.bookTitle.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        var next = quotes
+        var merged = plan.existing ?? card
+        if plan.existing == nil {
+            merged.id = UUID()
+            merged.passages = []
+            merged.featuredPassageID = nil
+        }
+        for index in selected.sorted() {
+            let passage = card.passages[index]
+            let fresh = Passage(text: passage.text, createdAt: passage.createdAt)
+            merged.passages.append(fresh)
+            if plan.existing == nil && card.featuredPassageID == passage.id {
+                merged.featuredPassageID = fresh.id
+            }
+        }
+        // Sin favorita explícita, la portada local usa la última cita.
+        if let original = plan.existing, merged.featuredPassageID == nil {
+            merged.featuredPassageID = original.coverPassage?.id
+        }
+        merged.updatedAt = Date()
+        next.removeAll { $0.id == merged.id }
+        next.insert(merged, at: 0)
+        try persist(next)
+        return merged.id
+    }
+
     private mutating func persist(_ next: [Quote]) throws {
         guard !loadFailed else { throw CocoaError(.fileReadCorruptFile) }
         try JSONEncoder().encode(next).write(to: saveURL, options: .atomic)
         quotes = next
         index = BookIndex(next)
     }
-
-    // MARK: - Citas de ejemplo (primer arranque)
-
-    private static let defaultQuotes: [Quote] = [
-        Quote(bookTitle: "El Principito",
-              text: "Lo esencial es invisible a los ojos. Solo se ve bien con el corazón.",
-              createdAt: Date().addingTimeInterval(-86400 * 1)),
-        Quote(bookTitle: "Cien años de soledad",
-              text: "No llores porque ya se acabó. Sonríe porque sucedió.",
-              createdAt: Date().addingTimeInterval(-86400 * 3)),
-        Quote(bookTitle: "Kafka en la orilla",
-              text: "Perderse en ocasiones no es siempre un error.",
-              createdAt: Date().addingTimeInterval(-86400 * 6)),
-        Quote(bookTitle: "Siddhartha",
-              text: "La sabiduría no puede transmitirse. La sabiduría que un sabio intenta transmitir suena siempre como una tontería.",
-              createdAt: Date().addingTimeInterval(-86400 * 10)),
-        Quote(bookTitle: "1984",
-              text: "Si quieres tener un secreto, debes ocultártelo también a ti mismo.",
-              createdAt: Date().addingTimeInterval(-86400 * 14)),
-        Quote(bookTitle: "La insoportable levedad del ser",
-              text: "La felicidad es el anhelo de la repetición.",
-              createdAt: Date().addingTimeInterval(-86400 * 20)),
-        Quote(bookTitle: "El nombre de la rosa",
-              text: "Los libros no están hechos para que creamos lo que dicen, sino para que los examinemos.",
-              createdAt: Date().addingTimeInterval(-86400 * 27)),
-        Quote(bookTitle: "Stoner",
-              text: "Un hombre que trabaja con sus manos, su mente y su corazón, con amor e imaginación, puede lograr la grandeza.",
-              createdAt: Date().addingTimeInterval(-86400 * 35)),
-        Quote(bookTitle: "Don Quijote de la Mancha",
-              text: "El que lee mucho y anda mucho, ve mucho y sabe mucho.",
-              createdAt: Date().addingTimeInterval(-86400 * 45)),
-        Quote(bookTitle: "Ficciones",
-              text: "El tiempo se bifurca perpetuamente hacia innumerables futuros.",
-              createdAt: Date().addingTimeInterval(-86400 * 60)),
-    ]
 }

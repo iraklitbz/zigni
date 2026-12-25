@@ -10,13 +10,18 @@
 import SwiftUI
 import UIKit
 
+struct CardPagingTop: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct SwipeableCard<Content: View>: View {
     let cardWidth: CGFloat
-    let cardHeight: CGFloat
+    @State private var pagingTop: CGFloat = 0
     let canPage: Bool
-    let bookTitle: String
     @Binding var isFlipped: Bool              // ContentView gestiona este estado
-    let onFlipComplete: () -> Void
     @ViewBuilder let content: () -> Content
 
     @State private var dragDegrees: Double = 0
@@ -34,18 +39,13 @@ struct SwipeableCard<Content: View>: View {
         withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.43, bounce: 0.06)) {
             isFlipped.toggle()
             dragDegrees = 0
-        } completion: {
-            if isFlipped { onFlipComplete() }
         }
     }
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Color(red: 0.10, green: 0.086, blue: 0.075))
-                .overlay {
-                    BookIntro(title: bookTitle, loading: false)
-                }
+                .fill(ReadingTheme.reverse)
                 .padding(.horizontal, 18)
                 .modifier(CardFace(angle: totalDegrees + 180, reduceMotion: reduceMotion))
                 .accessibilityHidden(true)
@@ -53,14 +53,13 @@ struct SwipeableCard<Content: View>: View {
                 .modifier(CardFace(angle: totalDegrees, reduceMotion: reduceMotion))
                 .allowsHitTesting(!isFlipped)
         }
+        .onPreferenceChange(CardPagingTop.self) { pagingTop = $0 }
         .accessibilityAction(named: "Ver libro") { flip() }
         .simultaneousGesture(
             DragGesture(minimumDistance: 30)
                 .onChanged { v in
                     if gestureDirection == nil {
-                        let start = v.startLocation
-                        if canPage && ((start.x >= cardWidth - 86 && start.y >= cardHeight - 68)
-                            || (start.x <= 86 && start.y <= 68)) {
+                        if canPage && v.startLocation.y >= pagingTop {
                             gestureDirection = false
                             return
                         }
@@ -113,35 +112,69 @@ private struct CardFace: AnimatableModifier {
 
 private struct BookIntro: View {
     let title: String
-    let loading: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "book")
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(Color(red: 0.79, green: 0.66, blue: 0.49))
-                .symbolEffect(.pulse, options: .repeating, isActive: loading && !reduceMotion)
-                .accessibilityHidden(true)
+        VStack(spacing: 18) {
+            BookshelfLoader()
             Text(title)
                 .font(.system(.title2, design: .serif))
-                .foregroundStyle(Color(red: 0.918, green: 0.890, blue: 0.847))
+                .foregroundStyle(ReadingTheme.ink)
                 .multilineTextAlignment(.center)
                 .lineLimit(4)
-            Text("OPEN LIBRARY")
-                .font(.system(size: 10, design: .monospaced))
-                .tracking(2)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(loading ? "Buscando en Open Library" : "Open Library")
         }
         .padding(34)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Buscando información de \(title)")
+    }
+}
+
+struct BookshelfLoader: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lifted: Int?
+    private let heights: [CGFloat] = [19, 25, 22, 17]
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 3) {
+            ForEach(heights.indices, id: \.self) { index in
+                let up = lifted == index
+                RoundedRectangle(cornerRadius: 1.4, style: .continuous)
+                    .fill(ReadingTheme.bronze)
+                    .frame(width: index == 1 ? 6 : 5, height: heights[index])
+                    .opacity(up ? 1 : 0.64)
+                    .offset(y: up ? -6 : 0)
+            }
+        }
+        .frame(height: 32, alignment: .bottom)
+        .task(id: !reduceMotion) {
+            lifted = nil
+            guard !reduceMotion else { return }
+            do {
+                while !Task.isCancelled {
+                    for index in heights.indices {
+                        withAnimation(.easeInOut(duration: 0.23)) { lifted = index }
+                        try await Task.sleep(for: .milliseconds(200))
+                    }
+                    withAnimation(.easeInOut(duration: 0.23)) { lifted = nil }
+                    try await Task.sleep(for: .milliseconds(460))
+                }
+            } catch { return }
+        }
     }
 }
 
 // MARK: - Vista expandida a pantalla completa
 
 struct ExpandedCardBack: View {
+    private let closeButtonTop: CGFloat = 60
+    var onWork: (BookInfo) -> Void = { _ in }
+    let sharedSynopsis: String?
     let bookTitle: String
+    var choice: BookChoice? = nil
+    var isAuthor = false
+    var manualTitle = false
+    let offersMatching: Bool
+    let identify: (Quote.Identification) -> Void
+    @State private var matches: [BookChoice] = []
     let onDismiss: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -151,16 +184,27 @@ struct ExpandedCardBack: View {
     @State private var attempt = 0
     @State private var hasDismissed = false
 
-    private let cardBG     = Color(red: 0.10,  green: 0.086, blue: 0.075)
-    private let titleColor = Color(red: 0.79,  green: 0.66, blue: 0.49)
-    private let quoteColor = Color(red: 0.918, green: 0.890, blue: 0.847)
+    private let cardBG     = ReadingTheme.reverse
+    private let titleColor = ReadingTheme.bronze
+    private let quoteColor = ReadingTheme.ink
 
     var body: some View {
         ZStack {
             cardBG.ignoresSafeArea()
 
-            if isLoading {
-                BookIntro(title: bookTitle, loading: true)
+            if offersMatching {
+                identificationView
+            } else if isAuthor || manualTitle {
+                VStack(spacing: 12) {
+                    Text(bookTitle).font(.system(.title, design: .serif))
+                    if isAuthor {
+                        Text("AUTOR").font(.caption).tracking(2.5).foregroundStyle(titleColor)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(34)
+            } else if isLoading {
+                BookIntro(title: bookTitle)
                     .transition(.opacity)
             } else if let info = bookInfo {
                 expandedContent(info)
@@ -180,13 +224,9 @@ struct ExpandedCardBack: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            Button(action: onDismiss) {
-                Image(systemName: "xmark").frame(width: 44, height: 44)
-                    .background(.thinMaterial, in: Circle())
-            }
-            .accessibilityLabel("Cerrar")
-            .padding(.top, 60)
-            .padding(.trailing, 20)
+            ZigniIconButton(symbol: "xmark", label: "Cerrar ficha", action: onDismiss)
+                .padding(.top, closeButtonTop)
+                .padding(.trailing, 20)
         }
         // Swipe derecha siempre disponible, sin importar el estado del contenido
         .contentShape(Rectangle())
@@ -201,16 +241,103 @@ struct ExpandedCardBack: View {
                     onDismiss()
                 }
         )
-        .task(id: attempt) {
+        .task(id: [String(attempt), choice?.id ?? "", String(offersMatching)]) {
+            if let sharedSynopsis, !sharedSynopsis.isEmpty {
+                bookInfo = BookInfo(authors: choice?.authors ?? "", description: sharedSynopsis,
+                                    coverURL: nil, detailsUnavailable: false)
+                isLoading = false
+                return
+            }
+            if offersMatching {
+                isLoading = true
+                failed = false
+                do {
+                    let books = try await BookService.shared.suggestions(for: bookTitle)
+                    guard !Task.isCancelled else { return }
+                    matches = books
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failed = true
+                }
+                isLoading = false
+                return
+            }
+            guard !isAuthor, !manualTitle else { return }
             isLoading = true
             failed = false
             do {
-                bookInfo = try await BookService.shared.fetch(title: bookTitle)
+                let result = try await BookService.shared.fetch(title: bookTitle, choice: choice, refresh: attempt > 0)
+                if let result, result.summaryIssue == nil, !result.detailsUnavailable { onWork(result) }
+                guard !Task.isCancelled else { return }
+                bookInfo = result
             } catch {
+                guard !Task.isCancelled else { return }
                 failed = true
             }
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: reduceMotion ? 0.16 : 0.32)) { isLoading = false }
+        }
+    }
+
+    private var identificationView: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(bookTitle)
+                    .font(.system(.title, design: .serif))
+                    .foregroundStyle(quoteColor)
+                Text("¿A qué libro pertenecen estas citas?")
+                    .font(.system(.body, design: .serif))
+                    .foregroundStyle(ReadingTheme.muted)
+                    .padding(.vertical, 18)
+                Divider()
+                if isLoading {
+                    BookshelfLoader()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                        .accessibilityLabel("Buscando libros")
+                } else if matches.isEmpty {
+                    Text(failed ? "No se pudo consultar Open Library." : "No encontramos coincidencias.")
+                        .foregroundStyle(ReadingTheme.muted)
+                        .padding(.top, 16)
+                    if failed {
+                        Button("Reintentar") { attempt += 1 }
+                            .frame(minHeight: 44)
+                    }
+                } else {
+                    ForEach(matches) { book in
+                        Button {
+                            identify(.book(book))
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(book.title)
+                                    .font(.system(.title3, design: .serif))
+                                    .foregroundStyle(quoteColor)
+                                Text(book.authors.isEmpty ? "Autor desconocido" : book.authors)
+                                    .font(.subheadline)
+                            }
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 14)
+                            .contentShape(Rectangle())
+                        }
+                        Divider()
+                    }
+                }
+                Button { identify(.none) } label: {
+                    Label("Ninguno de estos libros", systemImage: "pencil")
+                        .frame(minHeight: 44)
+                }
+                .padding(.top, 18)
+                Button { identify(.author) } label: {
+                    Label("Es un autor", systemImage: "person")
+                        .frame(minHeight: 44)
+                }
+            }
+            .foregroundStyle(titleColor)
+            .buttonStyle(.plain)
+            .padding(.horizontal, 34)
+            .padding(.top, closeButtonTop + ZigniIconButton.diameter + 32)
+            .padding(.bottom, 60)
         }
     }
 
@@ -219,37 +346,10 @@ struct ExpandedCardBack: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
 
-                if let url = info.coverURL {
-                    HStack {
-                        Spacer()
-                        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.24))) { phase in
-                            switch phase {
-                            case .success(let img):
-                                img
-                                    .resizable()
-                                    .scaledToFit()
-                                    .transition(.opacity)
-                            case .failure:
-                                Image(systemName: "book.closed").font(.largeTitle)
-                            default:
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(titleColor.opacity(0.12))
-                            }
-                        }
-                        .frame(width: 130, height: 190)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .shadow(color: .black.opacity(0.5), radius: 16, x: 0, y: 8)
-                        Spacer()
-                    }
-                    .padding(.top, 88)
-                } else {
-                    Spacer().frame(height: 88)
-                }
-
                 Text(bookTitle)
                     .font(.system(.title, design: .serif))
                     .padding(.horizontal, 34)
-                    .padding(.top, 26)
+                    .padding(.top, closeButtonTop + ZigniIconButton.diameter + 32)
 
                 if !info.authors.isEmpty {
                     Text(info.authors)
@@ -257,7 +357,7 @@ struct ExpandedCardBack: View {
                         .tracking(2.5)
                         .textCase(.uppercase)
                         .foregroundStyle(titleColor)
-                        .padding(.top, 26)
+                        .padding(.top, 16)
                         .padding(.horizontal, 34)
                 }
 
@@ -275,22 +375,35 @@ struct ExpandedCardBack: View {
                         .padding(.top, 20)
                         .padding(.horizontal, 34)
                 }
-                if info.detailsUnavailable {
-                    Button("Reintentar carga de la sinopsis") { attempt += 1 }
-                        .padding(.horizontal, 34)
-                        .padding(.top, 20)
-                } else if info.description.isEmpty {
-                    Text("Open Library no tiene sinopsis para esta obra.")
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 34)
-                        .padding(.top, 20)
+                if let sources = info.sources, !sources.isEmpty {
+                    ForEach(sources, id: \.self) { url in
+                        Link(url.host ?? "Fuente", destination: url)
+                            .font(.footnote)
+                            .foregroundStyle(titleColor)
+                            .padding(.horizontal, 34)
+                    }
                 }
-                Link("Ver en Open Library ↗", destination: info.workURL)
-                    .foregroundStyle(quoteColor)
+                if info.description.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if failed || info.detailsUnavailable {
+                            Text(info.summaryIssue ?? "No se pudo cargar la sinopsis de Open Library.")
+                        } else if attempt > 0 {
+                            Text("No encontramos sinopsis para esta obra.")
+                        }
+                        if failed || info.detailsUnavailable || attempt == 0 {
+                            Button(attempt == 0 ? "Volver a buscar sinopsis" : "Reintentar") {
+                                attempt += 1
+                            }
+                            .frame(minHeight: 44)
+                            .foregroundStyle(titleColor)
+                        }
+                    }
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, 34)
-                    .padding(.vertical, 32)
-                    .padding(.bottom, 64)
+                    .padding(.top, 20)
+                }
             }
+            .padding(.bottom, 80)
         }
         // Siempre permite bounce para que el overscroll sea detectado
         .scrollBounceBehavior(.always)
