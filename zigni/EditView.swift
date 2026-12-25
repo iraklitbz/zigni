@@ -769,26 +769,27 @@ struct EditView: View {
         ZStack(alignment: .bottom) {
             // Tooltip de confirmación — flota sobre el notch
             if showDeleteConfirm {
-                VStack(spacing: 10) {
+                VStack(spacing: 4) {
                     Text(selectedPassageIDs.count == 1
                             ? "¿Eliminar esta cita?"
                             : "¿Eliminar las \(selectedPassageIDs.count) citas?")
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
-                        .tracking(0.5)
+                        .font(.system(.subheadline, design: .serif, weight: .medium))
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(quoteColor.opacity(0.85))
+                        .foregroundStyle(quoteColor)
 
                     Button {
                         deleteSelectedPassages()
                     } label: {
                         Text("Eliminar")
-                            .font(.system(size: 12, weight: .regular, design: .monospaced))
-                            .tracking(1.5)
+                            .font(.system(.subheadline, design: .serif, weight: .bold))
                             .foregroundStyle(.red)
+                            .frame(minWidth: 100, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.vertical, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 4)
                 .background(
                     RoundedRectangle(cornerRadius: 16)
                         .fill(cardBg)

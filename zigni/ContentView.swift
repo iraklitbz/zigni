@@ -26,7 +26,7 @@ struct ContentView: View {
 
     // ── Flip / expansión del dorso ────────────────────────────────────
     @Environment(\.scenePhase) private var scenePhase
-    @State private var checkedArt: Set<String> = []
+    @State private var resumingArt: Set<String> = []
     @State private var loadingArt: Set<String> = []
     @State private var artRevision: [String: Int] = [:]
 
@@ -39,28 +39,43 @@ struct ContentView: View {
         nonmutating set { UserDefaults.standard.set(newValue, forKey: pendingKey) }
     }
 
+    private var pendingSince: [String: Double] {
+        get { UserDefaults.standard.dictionary(forKey: pendingKey + ".since") as? [String: Double] ?? [:] }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: pendingKey + ".since") }
+    }
+
+    private func finishArt(_ title: String) {
+        pendingArt[title] = nil
+        pendingSince[title] = nil
+        resumingArt.remove(title)
+    }
+
     private func refreshArt() async {
-        let titles = Set(store.quotes.filter { $0.kind == .book && !$0.usesQuill && $0.specialEngraving == nil && $0.sharedDrawing == nil }.map(\.artKey))
+        let books = store.quotes.filter { $0.kind == .book && !$0.usesQuill && $0.specialEngraving == nil && $0.sharedDrawing == nil }
+        let titles = Set(books.map(\.artKey))
         var chosen: [String: String] = [:]
-        for card in store.quotes { chosen[card.artKey] = card.choice?.id }
-        pendingArt = pendingArt.filter { titles.contains($0.key) }
+        for card in books { chosen[card.artKey] = card.choice?.id }
         let pending = pendingArt
-        // Primero las solicitudes interrumpidas. Revisar fichas antiguas una vez por sesión.
-        var queue = Array(pending.keys) + Array(titles.subtracting(pending.keys).subtracting(checkedArt))
-        for delay in [0, 5, 15, 30, 60] {
+        let now = Date().timeIntervalSince1970
+        let started = pendingSince
+        // Los trabajos de D1 caducan a los cinco minutos. No animar intentos antiguos.
+        resumingArt = Set(pending.keys.filter { titles.contains($0) && now - (started[$0] ?? 0) < 300 })
+        for title in pending.keys where !titles.contains(title) { finishArt(title) }
+        var queue = Array(pending.keys.filter(titles.contains)) + Array(titles.subtracting(pending.keys))
+        for delay in [0, 4, 6, 10, 15, 20, 25, 30, 30, 30, 30, 30, 30, 30, 10] {
             guard !queue.isEmpty else { return }
             if delay > 0 {
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             }
             for title in queue {
                 guard !Task.isCancelled else { return }
-                let id = pendingArt[title] ?? chosen[title]
-                if pendingArt[title] == nil {
-                    guard !checkedArt.contains(title), !BookEngraving.matches(title) || BookEngraving.isRose(title),
+                if delay > 0 && !resumingArt.contains(title) { continue }
+                if pending[title] == nil {
+                    guard !BookEngraving.matches(title),
                           await RoseStudy.load(title: title, workID: nil) == nil else { continue }
                 }
                 let workID: String?
-                if let id { workID = id }
+                if let id = pending[title] ?? chosen[title] { workID = id }
                 else if BookEngraving.isRose(title) { workID = "OL8996439W" }
                 else { workID = await BookService.shared.cachedWorkID(title: title) }
                 guard let workID, !Task.isCancelled else { continue }
@@ -68,14 +83,16 @@ struct ContentView: View {
                 // Sin BookInfo solo se permite GET, nunca generar otra ilustración.
                 let drawing = await RoseStudy.load(title: title, workID: workID)
                 guard !Task.isCancelled else { return }
-                checkedArt.insert(title)
-                if drawing != nil, revision == artRevision[title, default: 0] {
-                    pendingArt[title] = nil
-                    artRevision[title, default: 0] += 1
+                if drawing != nil {
+                    finishArt(title)
+                    if revision == artRevision[title, default: 0] { artRevision[title, default: 0] += 1 }
+                } else if pending[title] != nil && Date().timeIntervalSince1970 - (started[title] ?? 0) >= 300 {
+                    finishArt(title)
                 }
             }
-            queue = pending.keys.filter { pendingArt[$0] != nil }
+            queue = Array(resumingArt)
         }
+        resumingArt.removeAll()
     }
 
     private func requestArt(_ title: String, info: BookInfo) {
@@ -83,13 +100,16 @@ struct ContentView: View {
         guard rose || !BookEngraving.matches(title),
               let id = rose ? "OL8996439W" : info.workID,
               loadingArt.insert(title).inserted else { return }
-        pendingArt[title] = id
         let revision = artRevision[title, default: 0]
         // La descarga sobrevive al cierre de la ficha y al reciclado de la tarjeta.
         Task {
             defer { loadingArt.remove(title) }
-            if await RoseStudy.load(title: title, workID: id, info: info) != nil {
-                pendingArt[title] = nil
+            let drawing = await RoseStudy.load(title: title, workID: id, info: info, onSubmission: {
+                pendingArt[title] = id
+                pendingSince[title] = Date().timeIntervalSince1970
+            }, onRejection: { finishArt(title) })
+            if drawing != nil {
+                finishArt(title)
                 if revision == artRevision[title, default: 0] { artRevision[title, default: 0] += 1 }
             }
         }
@@ -126,7 +146,7 @@ struct ContentView: View {
                             quote: quote,
                             showingBack: flippedCardID == quote.id,
                             artRevision: artRevision[quote.artKey, default: 0],
-                            drawingArt: quote.kind == .book && loadingArt.contains(quote.artKey),
+                            drawingArt: quote.kind == .book && (loadingArt.contains(quote.artKey) || resumingArt.contains(quote.artKey)),
                             memory: memory?.id == quote.id ? memory?.passage : nil
                         ) {
                             openEditor(quote)
@@ -242,7 +262,9 @@ struct ContentView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active, !store.loadFailed else { return }
+            resumingArt = Set(pendingSince.filter { Date().timeIntervalSince1970 - $0.value < 300 }.keys)
             await EditorialCatalog.shared.refresh()
+            guard !Task.isCancelled else { return }
             await refreshArt()
         }
         .onAppear {

@@ -13,7 +13,9 @@ test("Editorial: importación repetible, catálogo público de solo lectura y re
   const get = options => worker.fetch(new Request("https://example.test/api/editorial", options), {DB});
   const response = await get();
   const catalog = await response.json();
-  assert.equal(catalog.length, 6);
+  assert.equal(catalog.length, 9);
+  assert.equal(catalog.find(e => e.works.includes("OL1184991W")).author, "Erich Fromm");
+  assert.ok(!catalog.some(e => e.works.includes("OL97725W")));
   for (const entry of catalog) assert.ok(entry.drawing.ink.lines.length);
   assert.equal(catalog.find(e => e.title === "Mein Kampf").manual, false);
   assert.equal(catalog.find(e => e.works.includes("OL27775440W")).title, "Doce metros");
