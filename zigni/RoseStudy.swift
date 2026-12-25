@@ -126,7 +126,8 @@ extension RoseStudy {
 
     static var drawingVersion: String { testingAstra ? "v8" : "v4" }
 
-    static func load(title: String, workID: String?, info: BookInfo? = nil) async -> RoseStudy? {
+    static func load(title: String, workID: String?, info: BookInfo? = nil,
+                     onSubmission: (() -> Void)? = nil, onRejection: (() -> Void)? = nil) async -> RoseStudy? {
         await cleanup.value
         let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let trials = ["don quijote de la mancha": "OL503666W", "don quijote": "OL503666W",
@@ -189,11 +190,13 @@ extension RoseStudy {
                     "title": catalogTitle, "authors": info.authors,
                     "synopsis": String(info.description.prefix(1800))
                 ])
+                onSubmission?()
                 let (reply, result) = try await URLSession.shared.data(for: post)
                 let status = (result as? HTTPURLResponse)?.statusCode
                 #if DEBUG
                 if testingAstra, status == 200 { print("Grabado", revision, String(decoding: reply, as: UTF8.self)) }
                 #endif
+                if status != 200 && status != 409 { onRejection?() }
                 if status == 422 {
                     await disk.write(Data(), for: declined)
                     return nil
