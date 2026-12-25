@@ -1,4 +1,4 @@
-import { artPolicy, blockedScene } from "./art-policy.js";
+import { artPolicy } from "./art-policy.js";
 import { engravingV7 } from "./engraving-v7.js";
 import { geminiDrawing, GeminiError } from "./gemini.js";
 import { addPath } from "./paths.js";
@@ -143,7 +143,6 @@ async function openaiDrawing(book, env, model) {
   if (result.status !== "completed") return fail(502, "Incomplete response");
   const text = result.output.flatMap(item => item.content ?? []).find(c => c.type === "output_text")?.text;
   const { scene, contour, shading } = JSON.parse(text);
-  if (blockedScene(scene)) return fail(422, "Unsafe motif");
   if (scene.trim().toUpperCase() === "UNKNOWN") return fail(422, "No distinctive subject");
   const layer = () => ({ lines: [], curves: [], circles: [] });
   const art = { ink: layer(), shade: layer() };
