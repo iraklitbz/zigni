@@ -242,6 +242,7 @@ struct ContentView: View {
         }
         .task(id: scenePhase) {
             guard scenePhase == .active, !store.loadFailed else { return }
+            await EditorialCatalog.shared.refresh()
             await refreshArt()
         }
         .onAppear {

@@ -123,3 +123,15 @@ sin volver a facturar la imagen. El resto de libros conserva su ruta anterior.
 Mismo flujo que v7, con composición más sencilla y menos detalle. Sin lista de títulos.
 GET y POST v8 reutilizan ilustraciones existentes (v8 a v4) antes de generar.
 Solo el cliente personal pide v8. El resto sigue en v4.
+
+## Portadas editoriales
+El catálogo de `editorial/catalog.json` asocia dibujos vectoriales a obras, alias y autores.
+No subir esta carpeta al paquete iOS. Para actualizar D1 desde cloudflare:
+
+    node scripts/editorial.js > /private/tmp/zigni-editorial.sql
+    npx wrangler d1 execute zigni-library --config wrangler.remote.json --remote --file=/private/tmp/zigni-editorial.sql
+    npm run deploy
+
+La importación solo sustituye las filas editoriales indicadas. No borra dibujos de IA.
+GET /api/editorial devuelve el catálogo completo, sin enviar títulos del teléfono.
+El cliente conserva la última respuesta válida y revalida por ETag al abrir tras una hora.

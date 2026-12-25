@@ -57,7 +57,7 @@ struct QuoteShareView: View {
         .task {
             var drawing: RoseStudy?
             if item.book.usesQuill {
-                drawing = EngravingLoader.quill
+                drawing = item.book.specialEngraving ?? EngravingLoader.quill
             } else if let received = item.book.specialEngraving ?? item.book.receivedDrawing {
                 drawing = received
             } else if item.book.kind == .book {
@@ -71,7 +71,7 @@ struct QuoteShareView: View {
 
     private func render(drawing: RoseStudy?) -> Image? {
         let key = item.book.artKey
-        let bundled = BookEngraving.matches(key) && !(RoseStudy.testingAstra && BookEngraving.isRose(key))
+        let bundled = BookEngraving.matches(key)
         let illustrated = item.book.kind == .book && (drawing != nil || bundled)
         let engraving = BookEngraving(title: key, rose: drawing, progress: 1, seed: item.book.id.uuid.0)
         // Medir el texto completo antes de exportar para evitar recortes.

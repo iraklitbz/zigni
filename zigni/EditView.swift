@@ -314,14 +314,9 @@ struct EditView: View {
 
     private func tapBelowPassages() {
         guard selectedPassageIDs.isEmpty, drag == nil, pendingFocus == nil else { return }
-        if let id = expandedID {
-            guard focusedPassageID == id, !focusedPassageIsEmpty else {
-                dismissEditing()
-                return
-            }
-            openingHeight = nil
-            readingTarget = nil
-            expandedID = nil
+        if expandedID != nil || activeEditor != nil {
+            dismissEditing()
+            return
         }
         titleFocused = false
         appendPassage()

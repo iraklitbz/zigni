@@ -9,12 +9,12 @@ struct CardTransfer: Codable, Identifiable {
 
     static func export(_ original: Quote) async throws -> URL {
         var card = original
+        if let special = card.specialEngraving { card.sharedDrawing = try JSONEncoder().encode(special) }
         if card.kind == .book && !card.usesQuill {
             let metadata = await BookService.shared.localMetadata(for: [original])[original.id]
             if card.sharedSynopsis == nil, let info = metadata, !info.description.isEmpty {
                 card.sharedSynopsis = info.description
             }
-            if let special = card.specialEngraving { card.sharedDrawing = try JSONEncoder().encode(special) }
             if card.sharedDrawing == nil, let drawing = await RoseStudy.load(title: card.artKey, workID: nil) {
                 card.sharedDrawing = try JSONEncoder().encode(drawing)
             }
@@ -173,7 +173,7 @@ struct CardImportPreview: View {
                 Text(card.kind == .author ? "Este autor ya está en tu biblioteca." : "Este libro ya está en tu biblioteca.")
                     .font(.system(.body, design: .serif))
             }
-            if let art = card.usesQuill ? EngravingLoader.quill : card.receivedDrawing {
+            if let art = card.specialEngraving ?? (card.usesQuill ? EngravingLoader.quill : card.receivedDrawing) {
                 BookEngraving(title: card.artKey, rose: art, progress: reduceMotion ? 1 : progress)
                     .frame(height: 130)
             }

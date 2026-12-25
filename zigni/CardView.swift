@@ -62,9 +62,8 @@ struct CardView: View {
     var body: some View {
         let items = pages
         let title = quote.artKey
-        let art = quote.usesQuill ? EngravingLoader.quill : (quote.specialEngraving ?? (artTitle == title ? downloadedRose : nil))
-        let hideBundledRose = RoseStudy.testingAstra && BookEngraving.isRose(title)
-        let illustrated = quote.kind == .book && (art != nil || (!hideBundledRose && BookEngraving.matches(title)))
+        let art = quote.specialEngraving ?? (quote.usesQuill ? EngravingLoader.quill : (artTitle == title ? downloadedRose : nil))
+        let illustrated = quote.kind == .book && (art != nil || BookEngraving.matches(title))
         VStack(alignment: .leading, spacing: 0) {
             // ── Título del libro ──────────────────────────────
             VStack(alignment: .leading, spacing: 12) {

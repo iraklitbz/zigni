@@ -8,7 +8,7 @@ import urllib.request
 import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "zigni" / "RoseStudy.json"
+OUT = ROOT / "cloudflare" / "test" / "fixtures" / "RoseStudy.json"
 MODEL = os.getenv("ZIGNI_MODEL", "gpt-6-luna")
 PROMPT = """Draw an original fine-line copperplate vignette for Umberto Eco's El nombre de la rosa.
 Design your own geometry evoking a medieval abbey, a labyrinthine library and a hidden rose.
