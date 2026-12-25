@@ -18,7 +18,7 @@ struct BookEngraving: View, Animatable {
 
     static func matches(_ title: String) -> Bool {
         if RoseStudy.testingAstra && ["don quijote", "don quijote de la mancha"].contains(title.lowercased()) { return false }
-        return isRose(title) || title.range(of: #"\bquijote\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        return title.range(of: #"\bquijote\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     var body: some View {
@@ -47,8 +47,8 @@ struct BookEngraving: View, Animatable {
                 cg.scaleBy(x: scale, y: scale)
                 cg.setStrokeColor(ink.cgColor)
                 cg.setFillColor(ink.cgColor)
-                if rose != nil || Self.isRose(title) {
-                    (rose ?? RoseStudy.bundled)?.draw(cg, progress: progress)
+                if let rose {
+                    rose.draw(cg, progress: progress)
                 } else {
                     Self.draw(cg, progress: progress)
                 }

@@ -33,27 +33,13 @@ struct RoseStudy: Codable {
         }
     }
 
-    static let abbey: RoseStudy? = {
-        guard let url = Bundle.main.url(forResource: "AbbeyStudy", withExtension: "json"),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(Self.self, from: data)
-    }()
-
-    static let zweig: RoseStudy? = {
-        guard let url = Bundle.main.url(forResource: "ZweigStudy", withExtension: "json"),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(Self.self, from: data)
-    }()
-
-    static let bundled: RoseStudy? = {
-        guard let url = Bundle.main.url(forResource: "RoseStudy", withExtension: "json"),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(RoseStudy.self, from: data)
-    }()
-
     func draw(_ c: CGContext, progress: CGFloat = 1) {
         c.setLineCap(.round)
         c.setLineJoin(.round)
+        if source == "Zigni - Never Again" {
+            drawNeverAgain(c, progress: progress)
+            return
+        }
         c.setAlpha(0.25)
         c.setLineWidth(0.65)
         shade.draw(c, progress: (progress - 0.48) / 0.52)
@@ -259,13 +245,27 @@ extension CGContext {
 
 extension Quote {
     var specialEngraving: RoseStudy? {
-        guard kind == .book, !usesQuill else { return nil }
-        if choice?.id == "OL8996439W" || BookEngraving.isRose(bookTitle) {
-            return RoseStudy.abbey
+        guard kind == .book else { return nil }
+        return EditorialCatalog.shared.drawing(for: self)
+    }
+}
+
+private extension RoseStudy {
+    func drawNeverAgain(_ c: CGContext, progress: CGFloat) {
+        c.saveGState()
+        defer { c.restoreGState() }
+        let reveal = (progress - 0.22) / 0.78
+        if reveal > 0 {
+            c.setAlpha(0.65)
+            c.setLineWidth(1.4)
+            Layer(lines: Array(ink.lines.dropFirst(2)), circles: [], curves: []).draw(c, progress: reveal)
+            c.setAlpha(0.32)
+            c.setLineWidth(0.8)
+            shade.draw(c, progress: (reveal - 0.7) / 0.3)
         }
-        let known = ["OL28388W", "OL34765241W", "OL37475695W"].contains(choice?.id ?? "")
-        let titleMatches = bookTitle.localizedCaseInsensitiveCompare("Momentos estelares de la humanidad") == .orderedSame
-        guard known || (titleMatches && (choice == nil || choice?.authors.localizedCaseInsensitiveContains("Stefan Zweig") == true)) else { return nil }
-        return RoseStudy.zweig
+        c.setStrokeColor(red: 0.84, green: 0.18, blue: 0.16, alpha: 1)
+        c.setAlpha(0.98)
+        c.setLineWidth(5)
+        Layer(lines: Array(ink.lines.prefix(2)), circles: [], curves: []).draw(c, progress: progress / 0.22)
     }
 }

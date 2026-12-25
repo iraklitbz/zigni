@@ -10,7 +10,7 @@ import worker from "../src/index.js";
 test("D1: lectura de ficha y grabado, sin escritura pública", async () => {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync("migrations/0001_library.sql", "utf8"));
-  const drawing = readFileSync("../zigni/RoseStudy.json", "utf8");
+  const drawing = readFileSync("test/fixtures/RoseStudy.json", "utf8");
   db.prepare("INSERT INTO books(work_id,title) VALUES(?,?)").run("OL8996439W", "El nombre de la rosa");
   db.prepare("INSERT INTO book_illustrations(work_id,version,drawing) VALUES(?,4,?)").run("OL8996439W", drawing);
   const DB = { prepare: sql => ({ bind: (...args) => ({ first: () => db.prepare(sql).get(...args) }) }) };

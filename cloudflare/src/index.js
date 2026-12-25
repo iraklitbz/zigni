@@ -6,6 +6,24 @@ const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (pathname === "/api/editorial" && request.method === "GET") {
+      try {
+        const { results } = await env.DB.prepare(
+          "SELECT slug,title,author,aliases,works,allow_manual,drawing,revision FROM editorial_illustrations ORDER BY slug"
+        ).all();
+        const etag = '"' + results.map(row => row.revision).join("-") + '"';
+        const headers = { ETag: etag, "Cache-Control": "public, max-age=3600" };
+        if (request.headers.get("If-None-Match") === etag)
+          return new Response(null, { status: 304, headers });
+        return Response.json(results.map(row => ({
+          title: row.title, author: row.author, aliases: JSON.parse(row.aliases),
+          works: JSON.parse(row.works), manual: !!row.allow_manual,
+          drawing: JSON.parse(row.drawing)
+        })), { headers });
+      } catch {
+        return Response.json({ error: "Editorial catalog unavailable" }, { status: 503 });
+      }
+    }
     const summary = /^\/api\/books\/(OL[0-9]{1,16}W)\/synopsis$/.exec(pathname);
     if (summary && ["GET", "POST"].includes(request.method)) {
       try { return await synopsis(request, env, summary[1]); }
