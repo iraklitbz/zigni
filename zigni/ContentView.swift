@@ -17,7 +17,23 @@ struct ContentView: View {
     @State private var showingSettings = false
     @State private var showingEditor = false
     @State private var saveFailed = false
-    @State private var scrolledID: Quote.ID?
+    @AppStorage("librarySection") private var preferredSection = Quote.Kind.book
+    @State private var bookPosition: Quote.ID?
+    @State private var authorPosition: Quote.ID?
+
+    private var section: Quote.Kind {
+        if store.authors.cards.isEmpty { return .book }
+        if store.books.cards.isEmpty { return .author }
+        return preferredSection
+    }
+
+    private func reveal(_ id: Quote.ID) {
+        guard let card = store.quotes.first(where: { $0.id == id }) else { return }
+        preferredSection = card.kind
+        if card.kind == .author { authorPosition = id }
+        else { bookPosition = id }
+    }
+
     @State private var hasLaunched = false
     @AppStorage("libraryLaunches") private var launches = 0
     @State private var memory: (id: UUID, passage: Passage)?
@@ -128,14 +144,18 @@ struct ContentView: View {
         // ignoresSafeArea aquí para que geo.size.height = pantalla completa
         GeometryReader { geo in
             let layout = LibraryLayout(height: geo.size.height)
-            let indexed = store.index.sections.count > 1
+            let index = section == .book ? store.books : store.authors
+            let position = section == .book ? $bookPosition : $authorPosition
+            let indexed = index.sections.count > 1
             let inset: CGFloat = indexed ? 14 : 0
 
             ZStack {
                 bgColor.ignoresSafeArea()
 
-                LibraryCarousel(cards: store.index.cards, layout: layout, indexWidth: inset,
-                                currentID: $scrolledID, settingsAvailable: !store.loadFailed,
+                LibraryCarousel(cards: index.cards, layout: layout, indexWidth: inset,
+                                currentID: position, section: $preferredSection,
+                                hasSections: !store.books.cards.isEmpty && !store.authors.cards.isEmpty,
+                                hasSearch: store.quotes.count > 2, settingsAvailable: !store.loadFailed,
                                 openSettings: { showingSettings = true }, openSearch: { searching = true }) { quote in
                     SwipeableCard(
                         cardWidth: geo.size.width - inset,
@@ -146,7 +166,7 @@ struct ContentView: View {
                             quote: quote,
                             showingBack: flippedCardID == quote.id,
                             artRevision: artRevision[quote.artKey, default: 0],
-                            drawingArt: quote.kind == .book && (loadingArt.contains(quote.artKey) || resumingArt.contains(quote.artKey)),
+                            drawingArt: quote.kind == .author ? AuthorPortraits.shared.loading(quote.bookTitle) : (loadingArt.contains(quote.artKey) || resumingArt.contains(quote.artKey)),
                             memory: memory?.id == quote.id ? memory?.passage : nil
                         ) {
                             openEditor(quote)
@@ -163,7 +183,7 @@ struct ContentView: View {
                             Button(role: .destructive) {
                                 deleteCard(quote)
                             } label: {
-                                Label("Eliminar libro y sus citas", systemImage: "trash")
+                                Label(quote.kind == .author ? "Eliminar autor y sus citas" : "Eliminar libro y sus citas", systemImage: "trash")
                             }
                         }
                     }
@@ -171,7 +191,7 @@ struct ContentView: View {
                 .allowsHitTesting(flippedCardID == nil && !searching)
 
                 if indexed && expandedCardID == nil && flippedCardID == nil && !searching {
-                    BookIndexView(index: store.index, currentID: $scrolledID)
+                    BookIndexView(index: index, currentID: position)
                         .frame(height: min(560, geo.size.height * 0.68))
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
@@ -181,7 +201,7 @@ struct ContentView: View {
                 if let eid = flippedCardID,
                    let eq  = store.quotes.first(where: { $0.id == eid }) {
                     let expanded = expandedCardID == eid
-                    let last = eid == store.index.cards.last?.id
+                    let last = eid == index.cards.last?.id
                     ExpandedCardBack(onWork: { if eq.specialEngraving == nil && eq.sharedDrawing == nil { requestArt(eq.artKey, info: $0) } },
                                      sharedSynopsis: eq.sharedSynopsis,
                                      bookTitle: eq.bookTitle, choice: eq.choice,
@@ -248,7 +268,7 @@ struct ContentView: View {
             if searching {
                 LibrarySearchView(cards: store.index.cards, close: { searching = false }) { quote in
                     searching = false
-                    scrolledID = quote.id
+                    reveal(quote.id)
                     openEditor(quote)
                 }
             }
@@ -263,6 +283,9 @@ struct ContentView: View {
         .task(id: scenePhase) {
             guard scenePhase == .active, !store.loadFailed else { return }
             resumingArt = Set(pendingSince.filter { Date().timeIntervalSince1970 - $0.value < 300 }.keys)
+            for author in store.quotes where author.kind == .author {
+                await AuthorPortraits.shared.restore(author.bookTitle)
+            }
             await EditorialCatalog.shared.refresh()
             guard !Task.isCancelled else { return }
             await refreshArt()
@@ -271,12 +294,13 @@ struct ContentView: View {
             guard !hasLaunched, !store.loadFailed else { return }
             hasLaunched = true
             launches += 1
-            if launches.isMultiple(of: 3), let found = store.rediscover() {
+            if launches.isMultiple(of: 3), let found = store.rediscover(),
+               store.quotes.contains(where: { $0.id == found.id && $0.kind == section }) {
                 memory = found
-                scrolledID = found.id
+                reveal(found.id)
             }
         }
-        .onChange(of: scrolledID) { _, id in
+        .onChange(of: section == .book ? bookPosition : authorPosition) { _, id in
             if let id, id != memory?.id { memory = nil }
         }
         .overlay(alignment: .bottomLeading) {
@@ -318,7 +342,7 @@ struct ContentView: View {
                     expandedCardID = nil
                     searching = false
                     memory = nil
-                    scrolledID = id
+                    reveal(id)
                     incoming = nil
                 } catch {
                     incoming = nil
@@ -357,7 +381,7 @@ struct ContentView: View {
             guard let savedID = try store.commit(updated) else { return }
             // La fusión con un libro existente puede cambiar el identificador de tarjeta.
             memory = nil
-            scrolledID = savedID
+            reveal(savedID)
             flippedCardID = savedID
             expandedCardID = savedID
         } catch {
@@ -385,7 +409,7 @@ struct ContentView: View {
         do {
             try withAnimation(.easeOut(duration: 0.22)) {
                 try store.restoreCard(card)
-                scrolledID = card.id
+                reveal(card.id)
                 removed = nil
             }
         } catch { cardError = true }
@@ -406,6 +430,7 @@ struct ContentView: View {
         draft = Quote(passages: [])
         editorCanAdd = false
         draft.manualTitle = true
+        draft.kind = section
         editingIsNew = true
         showingEditor = true
     }
@@ -415,7 +440,7 @@ struct ContentView: View {
         do {
             if let id = try store.commit(draft) {
                 memory = nil
-                scrolledID = id
+                reveal(id)
             }
         } catch {
             saveFailed = true

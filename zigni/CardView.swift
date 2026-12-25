@@ -62,7 +62,7 @@ struct CardView: View {
     var body: some View {
         let items = pages
         let title = quote.artKey
-        let art = quote.specialEngraving ?? (quote.usesQuill ? EngravingLoader.quill : (artTitle == title ? downloadedRose : nil))
+        let art = quote.specialEngraving ?? (quote.kind == .author ? nil : quote.usesQuill ? EngravingLoader.quill : (artTitle == title ? downloadedRose : nil))
         let illustrated = art != nil || (quote.kind == .book && BookEngraving.matches(title))
         VStack(alignment: .leading, spacing: 0) {
             // ── Título del libro ──────────────────────────────
@@ -163,6 +163,9 @@ struct CardView: View {
                 if !showingBack && artRevision > 0 { traceRequest += 1 }
             }
         }
+        .onChange(of: art?.source) { _, source in
+            if quote.kind == .author, source != nil, !showingBack { traceRequest += 1 }
+        }
         .onChange(of: showingBack) { _, back in
             if !back && illustrated { traceRequest += 1 }
         }
@@ -187,7 +190,7 @@ struct CardView: View {
                     .accessibilityHidden(true)
                 BookEngraving(title: title, rose: art, progress: drawingProgress, seed: quote.id.uuid.0)
                     .aspectRatio(360.0 / 236.0, contentMode: .fit)
-                    .scaleEffect(1.15 * min(1.32, max(1, art?.cardScale ?? 1)))
+                    .scaleEffect(1.15 * (quote.kind == .author ? 1.2 : min(1.32, max(1, art?.cardScale ?? 1))))
                     .padding(.horizontal, 12)
             } else if showsDrawing && !showingBack && centered {
                 EngravingGlint(color: titleColor, reduceMotion: reduceMotion)

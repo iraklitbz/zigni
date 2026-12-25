@@ -255,7 +255,7 @@ extension CGContext {
 
 extension Quote {
     var specialEngraving: RoseStudy? {
-        if kind == .author { return RoseStudy.writer }
+        if kind == .author { return AuthorPortraits.shared.drawing(bookTitle) ?? receivedDrawing }
         return EditorialCatalog.shared.drawing(for: self)
     }
 }

@@ -135,3 +135,15 @@ No subir esta carpeta al paquete iOS. Para actualizar D1 desde cloudflare:
 La importación solo sustituye las filas editoriales indicadas. No borra dibujos de IA.
 GET /api/editorial devuelve el catálogo completo, sin enviar títulos del teléfono.
 El cliente conserva la última respuesta válida y revalida por ETag al abrir tras una hora.
+
+## Autores
+Aplicar 0006_authors.sql y 0007_author_index.sql. GET /api/authors?name=... busca
+una persona en Wikidata, prioriza el artículo español y admite inglés. Los perfiles
+se cachean siete días en D1. No se envían citas. La tabla authors identifica por QID;
+book_authors relaciona obras y personas mediante IDs verificados, no por nombre.
+Los enlaces existentes de libros no se infieren del campo de texto books.authors.
+
+GET /api/authors/Q…/portrait solo consulta. POST con token personal o de generación
+usa una referencia P18 de Commons de dominio público o CC0 y comparte el contador
+diario con los libros. El cliente solo solicita generación en Debug autorizado.
+La primera prueba real de edición de imagen se deja al usuario.
