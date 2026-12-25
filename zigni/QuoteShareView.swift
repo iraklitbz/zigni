@@ -72,7 +72,7 @@ struct QuoteShareView: View {
     private func render(drawing: RoseStudy?) -> Image? {
         let key = item.book.artKey
         let bundled = BookEngraving.matches(key)
-        let illustrated = item.book.kind == .book && (drawing != nil || bundled)
+        let illustrated = drawing != nil || (item.book.kind == .book && bundled)
         let engraving = BookEngraving(title: key, rose: drawing, progress: 1, seed: item.book.id.uuid.0)
         // Medir el texto completo antes de exportar para evitar recortes.
         for size in [26.0, 23, 20, 17, 15] {

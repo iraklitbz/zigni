@@ -620,6 +620,17 @@ struct EditView: View {
         }
         .overlay(alignment: .bottom) {
             if !selectedPassageIDs.isEmpty {
+                if showDeleteConfirm {
+                    Color.clear
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.spring(duration: 0.25)) {
+                                showDeleteConfirm = false
+                            }
+                        }
+                        .accessibilityHidden(true)
+                }
                 deleteNotch
                     .padding(.bottom, 14)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -800,16 +811,20 @@ struct EditView: View {
             }
 
             Button {
-                withAnimation(.spring(duration: 0.25)) {
-                    showDeleteConfirm.toggle()
+                if showDeleteConfirm {
+                    deleteSelectedPassages()
+                } else {
+                    withAnimation(.spring(duration: 0.25)) {
+                        showDeleteConfirm = true
+                    }
                 }
             } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 17, weight: .light))
-                    .foregroundStyle(showDeleteConfirm ? Color.red.opacity(0.5) : Color.red)
+                    .foregroundStyle(Color.red)
                     .frame(width: 64, height: 46)
             }
-            .accessibilityLabel("Eliminar selección")
+            .accessibilityLabel(showDeleteConfirm ? "Confirmar eliminación" : "Eliminar selección")
             .background(
                 RoundedRectangle(cornerRadius: 23)
                     .fill(cardBg)
