@@ -8,6 +8,7 @@ struct RoseStudy: Codable {
     let source: String
     let ink: Layer
     let shade: Layer
+    var cardScale: CGFloat? = nil
 
     struct Layer: Codable {
         let lines: [[CGFloat]]

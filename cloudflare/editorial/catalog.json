@@ -1,8 +1,8 @@
 [
   ["AbbeyStudy","El nombre de la rosa","Umberto Eco",[],["OL8996439W"],false],
   ["ZweigStudy","Momentos estelares de la humanidad","Stefan Zweig",[],["OL28388W","OL34765241W","OL37475695W"],false],
-  ["HonrarStudy","Honrar la vida","Tati Ballesteros",["Honrar la vida: el arte de vivir con amor"],[],true],
-  ["HabitarStudy","Habitar la vida","Tati Ballesteros",[],[],true],
-  ["DoceMetrosStudy","Doce metros","Tati Ballesteros",["12 metros"],[],true],
+  ["HonrarStudy","Honrar la vida","Tati Ballesteros",["Honrar la vida: el arte de vivir con amor"],[],true,1.32],
+  ["HabitarStudy","Habitar la vida","Tati Ballesteros",[],[],true,1.32],
+  ["DoceMetrosStudy","Doce metros","Tati Ballesteros",["12 metros","Doce metros / Twelve Meters","Doce metros / Twelve Meters Tati Ballesteros"],["OL27775440W"],true,1.32],
   ["NeverAgain","Mein Kampf","Adolf Hitler",["Mi lucha"],[],false]
 ]

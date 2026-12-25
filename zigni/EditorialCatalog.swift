@@ -15,10 +15,13 @@ final class EditorialCatalog {
 
         func matches(_ book: Quote) -> Bool {
             if let choice = book.choice, works.contains(choice.id) { return true }
-            let name = book.bookTitle.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            let name = book.bookTitle.drop(while: { $0.isWhitespace || $0.isPunctuation }).replacingOccurrences(of: "/", with: " / ").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
             guard ([title] + aliases).contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return false }
             guard let choice = book.choice else { return manual || !book.usesQuill && !works.isEmpty }
             let tokens = choice.authors.lowercased().split { !$0.isLetter }
+            if author == "Tati Ballesteros", tokens.contains("tatiana"), tokens.contains("ballesteros") {
+                return true
+            }
             return author.lowercased().split { !$0.isLetter }.allSatisfy(tokens.contains)
         }
     }
@@ -43,8 +46,9 @@ final class EditorialCatalog {
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         if let cached, let snapshot = try? decoder.decode(Snapshot.self, from: cached.data),
            let saved = try? decoder.decode([Entry].self, from: snapshot.data) {
+            // Revalidar al arrancar sin bloquear la lectura de la copia local.
             if entries.isEmpty { entries = saved }
-            guard cached.age >= 3600 else { return }
+            else if cached.age < 3600 { return }
             request.setValue(snapshot.etag, forHTTPHeaderField: "If-None-Match")
         }
         do {

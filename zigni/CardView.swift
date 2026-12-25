@@ -187,7 +187,7 @@ struct CardView: View {
                     .accessibilityHidden(true)
                 BookEngraving(title: title, rose: art, progress: drawingProgress, seed: quote.id.uuid.0)
                     .aspectRatio(360.0 / 236.0, contentMode: .fit)
-                    .scaleEffect(1.15)
+                    .scaleEffect(1.15 * min(1.32, max(1, art?.cardScale ?? 1)))
                     .padding(.horizontal, 12)
             } else if showsDrawing && !showingBack && centered {
                 EngravingGlint(color: titleColor, reduceMotion: reduceMotion)

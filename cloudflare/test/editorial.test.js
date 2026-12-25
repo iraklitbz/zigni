@@ -16,6 +16,11 @@ test("Editorial: importación repetible, catálogo público de solo lectura y re
   assert.equal(catalog.length, 6);
   for (const entry of catalog) assert.ok(entry.drawing.ink.lines.length);
   assert.equal(catalog.find(e => e.title === "Mein Kampf").manual, false);
+  assert.equal(catalog.find(e => e.works.includes("OL27775440W")).title, "Doce metros");
+  assert.ok(catalog.find(e => e.title === "Doce metros").aliases.includes("Doce metros / Twelve Meters"));
+  for (const entry of catalog) {
+    assert.equal(entry.drawing.cardScale ?? 1, entry.author === "Tati Ballesteros" ? 1.32 : 1);
+  }
   assert.equal((await get({method:"POST"})).status,404);
   const headers = {"If-None-Match":response.headers.get("ETag")};
   assert.equal((await get({headers})).status,304);
